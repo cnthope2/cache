@@ -2,14 +2,14 @@
 
 using namespace std;
 
-// سازنده نود خالی
+
 Node::Node()
 {
     prev = nullptr;
     next = nullptr;
 }
 
-// سازنده نود با کلید و مقدار
+
 Node::Node(const string &k, const string &v)
 {
     key = k;
@@ -18,7 +18,6 @@ Node::Node(const string &k, const string &v)
     next = nullptr;
 }
 
-// سازنده لیست
 DList::DList()
 {
     count = 0;
@@ -30,7 +29,6 @@ DList::DList()
     tail->prev = head;
 }
 
-// مخرب لیست
 DList::~DList()
 {
     clear();
