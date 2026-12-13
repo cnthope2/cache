@@ -17,7 +17,6 @@ HashTable::~HashTable()
     delete[] buckets;
 }
 
-// محاسبه مقدار هش کلید
 size_t HashTable::hashKey(const string &s)
 {
     size_t h = 5381;
@@ -30,13 +29,13 @@ size_t HashTable::hashKey(const string &s)
     return h;
 }
 
-// پیدا کردن شماره خانه کلید در جدول
+
 size_t HashTable::indexFor(const string &key, size_t n)
 {
     return hashKey(key) % n;
 }
 
-// پیدا کردن یک کلید
+
 Node *HashTable::find(const string &key) const
 {
     Entry *e = buckets[indexFor(key, bucketCount)];
@@ -53,8 +52,6 @@ Node *HashTable::find(const string &key) const
 
     return nullptr;
 }
-
-// اضافه کردن یک کلید به جدول
 void HashTable::insert(const string &key, Node *node)
 {
     size_t idx = indexFor(key, bucketCount);
@@ -72,7 +69,7 @@ void HashTable::insert(const string &key, Node *node)
         e = e->next;
     }
 
-    // اگر جدول پر شد اندازه‌ی آن بیشتر شود
+ 
     if ((count + 1) * 4 > bucketCount * 3)
     {
         rehash(bucketCount * 2);
@@ -88,7 +85,6 @@ void HashTable::insert(const string &key, Node *node)
     ++count;
 }
 
-// حذف یک کلید از جدول
 bool HashTable::erase(const string &key)
 {
     size_t idx = indexFor(key, bucketCount);
@@ -122,7 +118,6 @@ bool HashTable::erase(const string &key)
     return false;
 }
 
-// پاک کردن همه اطلاعات جدول
 void HashTable::clear()
 {
     for (size_t i = 0; i < bucketCount; ++i)
@@ -142,19 +137,18 @@ void HashTable::clear()
     count = 0;
 }
 
-// تعداد کلیدهای جدول
 size_t HashTable::size() const
 {
     return count;
 }
 
-// بررسی خالی بودن جدول
+
 bool HashTable::empty() const
 {
     return count == 0;
 }
 
-// تغییر اندازه جدول
+
 void HashTable::rehash(size_t newCount)
 {
     Entry **nb = new Entry *[newCount]();
