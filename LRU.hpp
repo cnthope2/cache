@@ -15,17 +15,15 @@ public:
     explicit LRUCache(size_t cap);
 
 
-    // گرفتن مقدار یک کلید
+  
     bool get(const string &key, string &out) override;
     
 
-    // اضافه کردن اطلاعات 
     void put(const string &key, const string &value) override;
 
-    // حذف یک کلید 
     bool remove(const string &key) override;
 
-    // پاک کردن همه اطلاعات کش
+
     void clear() override;
 
 
@@ -45,8 +43,6 @@ private:
     size_t cap_;
     DList order_; 
     HashTable index_;
-
-    // حذف کم استفاده ترین اطلاعات
     void evictLeastRecent();
 
 };
