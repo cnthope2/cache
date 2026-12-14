@@ -8,6 +8,7 @@
 #include "FIFO.hpp"
 #include "LRU.hpp"
 #include "Compare.hpp"
+#include "Replay.hpp"
 #include "Workload.h"
 
 using namespace std;
@@ -118,6 +119,8 @@ int main()
 
     const long long LIMIT = 10000000;
 
+    vector<Request> workload;
+
     cout << "Adaptive Cache Engine. Type EXIT to quit.\n";
 
     while (true)
@@ -195,7 +198,6 @@ int main()
             {
                 hotSize = 4;
             }
-
             if (n > LIMIT || hotSize > LIMIT || cap > LIMIT)
             {
                 cout << "ERROR: values must not exceed " << LIMIT << "\n";
@@ -240,9 +242,82 @@ int main()
             continue;
         }
 
+        if (cmd == "SEED")
+        {
+            long long len;
+            long long seed = 1;
+
+            if (!(in >> len) || len <= 0)
+            {
+                cout << "ERROR: usage: SEED <length> [seed]\n";
+                continue;
+            }
+
+            if (!(in >> seed))
+            {
+                seed = 1;
+            }
+
+            if (len > LIMIT)
+            {
+                cout << "ERROR: values must not exceed " << LIMIT << "\n";
+                continue;
+            }
+
+            workload = generateOps(static_cast<int>(len),
+                                   static_cast<unsigned int>(seed));
+
+            if (saveOps(workload, "workload.txt"))
+            {
+                cout << "OK: generated " << len << " operations (seed " << seed
+                     << "), saved to workload.txt\n";
+            }
+            else
+            {
+                cout << "OK: generated " << len << " operations (could not save file)\n";
+            }
+
+            continue;
+        }
+
         if (cache == nullptr)
         {
             cout << "ERROR: no cache. Use CREATE <capacity> first\n";
+            continue;
+        }
+
+        if (cmd == "REPLAY")
+        {
+            string path;
+
+            if (in >> path)
+            {
+                string err;
+
+                if (!loadOps(path, workload, err))
+                {
+                    cout << "ERROR: " << err << "\n";
+                    continue;
+                }
+            }
+
+            if (workload.empty())
+            {
+                cout << "ERROR: no workload. Use SEED <length> or REPLAY <file>\n";
+                continue;
+            }
+
+            CacheStats before = cache->stats();
+
+            runOps(*cache, workload);
+
+            const CacheStats &after = cache->stats();
+
+            cout << "OK: replayed " << workload.size() << " operations\n";
+            cout << "  Hits: " << (after.hits - before.hits)
+                 << "   Misses: " << (after.misses - before.misses)
+                 << "   Evictions: " << (after.evictions - before.evictions) << "\n";
+
             continue;
         }
 
@@ -273,7 +348,6 @@ int main()
         else if (cmd == "GET")
         {
             string k, v;
-
             if (!(in >> k))
             {
                 cout << "ERROR: usage: GET <key>\n";
