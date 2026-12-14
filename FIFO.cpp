@@ -2,7 +2,6 @@
 
 using namespace std;
 
-
 FIFOCache::FIFOCache(size_t cap)
 {
     cap_ = cap;
@@ -27,7 +26,6 @@ bool FIFOCache::get(const string &key, string &out)
 
     return true;
 }
-
 
 void FIFOCache::put(const string &key, const string &value)
 {
@@ -66,13 +64,11 @@ bool FIFOCache::remove(const string &key)
     return true;
 }
 
-
 void FIFOCache::clear()
 {
     index_.clear();
     order_.clear();
 }
-
 
 vector<pair<string, string>> FIFOCache::display() const
 {
@@ -86,7 +82,6 @@ vector<pair<string, string>> FIFOCache::display() const
     return v;
 }
 
-
 size_t FIFOCache::size() const
 {
     return order_.size();
@@ -97,12 +92,10 @@ size_t FIFOCache::capacity() const
     return cap_;
 }
 
-
 string FIFOCache::policyName() const
 {
     return "FIFO";
 }
-
 
 void FIFOCache::evictOldest()
 {

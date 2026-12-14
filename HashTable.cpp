@@ -2,14 +2,12 @@
 
 using namespace std;
 
-
 HashTable::HashTable()
 {
     bucketCount = 16;
     count = 0;
     buckets = new Entry *[bucketCount]();
 }
-
 
 HashTable::~HashTable()
 {
@@ -29,12 +27,10 @@ size_t HashTable::hashKey(const string &s)
     return h;
 }
 
-
 size_t HashTable::indexFor(const string &key, size_t n)
 {
     return hashKey(key) % n;
 }
-
 
 Node *HashTable::find(const string &key) const
 {
@@ -69,7 +65,6 @@ void HashTable::insert(const string &key, Node *node)
         e = e->next;
     }
 
- 
     if ((count + 1) * 4 > bucketCount * 3)
     {
         rehash(bucketCount * 2);
@@ -142,12 +137,10 @@ size_t HashTable::size() const
     return count;
 }
 
-
 bool HashTable::empty() const
 {
     return count == 0;
 }
-
 
 void HashTable::rehash(size_t newCount)
 {

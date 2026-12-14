@@ -25,23 +25,17 @@ public:
 
     void pushFront(Node *n);
 
-
     void pushBack(Node *n);
-
 
     void unlink(Node *n);
 
-
     void moveToFront(Node *n);
 
-  
     Node *front() const;
 
- 
     Node *back() const;
 
     bool empty() const;
-
 
     size_t size() const;
 
@@ -55,7 +49,6 @@ private:
     Node *head;
     Node *tail;
     size_t count;
-
 
     void insertAfter(Node *pos, Node *n);
 };

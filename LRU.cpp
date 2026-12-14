@@ -31,7 +31,6 @@ bool LRUCache::get(const string &key, string &out)
     return true;
 }
 
-
 void LRUCache::put(const string &key, const string &value)
 {
     Node *n = index_.find(key);
@@ -70,7 +69,6 @@ bool LRUCache::remove(const string &key)
     return true;
 }
 
-
 void LRUCache::clear()
 {
     index_.clear();
@@ -91,24 +89,20 @@ vector<pair<string, string>> LRUCache::display() const
     return v;
 }
 
-
 size_t LRUCache::size() const
 {
     return order_.size();
 }
-
 
 size_t LRUCache::capacity() const
 {
     return cap_;
 }
 
-
 string LRUCache::policyName() const
 {
     return "LRU";
 }
-
 
 void LRUCache::evictLeastRecent()
 {
