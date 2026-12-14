@@ -16,3 +16,8 @@ void Cache::setStats(const CacheStats &s)
 {
     st = s;
 }
+
+const string &Cache::lastEvictedKey() const
+{
+    return lastEvicted;
+}

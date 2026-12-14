@@ -36,10 +36,13 @@ public:
 
     const CacheStats &stats() const;
 
+    const string &lastEvictedKey() const;
+
     void resetStats();
 
     void setStats(const CacheStats &s);
 
 protected:
     CacheStats st;
+    string lastEvicted;
 };

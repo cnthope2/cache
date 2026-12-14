@@ -106,6 +106,8 @@ void FIFOCache::evictOldest()
         return;
     }
 
+    lastEvicted = victim->key;
+
     index_.erase(victim->key);
     order_.unlink(victim);
     delete victim;
