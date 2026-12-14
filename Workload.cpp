@@ -1,137 +1,94 @@
-
 #include "Workload.h"
-
 #include <limits>
 #include <random>
 #include <stdexcept>
 
 namespace
 {
-
-    void validateKeyRange(int startKey, int count)
+    void validateCount(int count)
     {
         if (count < 0)
-        {
-            throw std::invalid_argument("The number of requests cannot be negative.");
-        }
-
+            throw std::invalid_argument("request count cannot be negative");
+    }
+    void validateRange(int start, int count)
+    {
+        validateCount(count);
         if (count == 0)
-        {
             return;
-        }
-
-        const long long lastKey = static_cast<long long>(startKey) + count - 1;
-
-        if (lastKey > std::numeric_limits<int>::max())
-        {
-            throw std::out_of_range("The generated key range exceeds the int limit.");
-        }
+        const long long last = static_cast<long long>(start) + count - 1;
+        if (last > std::numeric_limits<int>::max())
+            throw std::out_of_range("key range exceeds integer limit");
     }
-
-    int randomKeyFromSet(int startKey, int setSize, std::mt19937 &generator)
-    {
-        std::uniform_int_distribution<int> distribution(startKey, startKey + setSize - 1);
-
-        return distribution(generator);
-    }
-
+    std::string keyOf(int value) { return std::to_string(value); }
 }
 
-std::vector<int> Workload::generateRepeatedHotSet(int requestCount, int hotSetSize, unsigned int seed)
+std::vector<std::string> Workload::generateRepeatedHotSet(
+    int requestCount, int hotSetSize, unsigned int seed)
 {
-    if (requestCount < 0)
-    {
-        throw std::invalid_argument("The number of requests cannot be negative.");
-    }
-
+    validateCount(requestCount);
     if (hotSetSize <= 0)
+        throw std::invalid_argument("hot set size must be positive");
+    validateRange(0, hotSetSize);
+
+    std::mt19937 rng(seed);
+    std::vector<std::string> result;
+    result.reserve(static_cast<std::size_t>(requestCount));
+
+    std::vector<int> weighted;
+    weighted.push_back(0);
+    weighted.push_back(0);
+    if (hotSetSize > 1)
     {
-        throw std::invalid_argument("The hot set size must be greater than zero.");
+        weighted.push_back(1);
+        weighted.push_back(1);
     }
+    for (int i = 2; i < hotSetSize; ++i)
+        weighted.push_back(i);
 
-    validateKeyRange(0, hotSetSize);
-
-    std::vector<int> requests;
-    requests.reserve(static_cast<std::size_t>(requestCount));
-
-    std::mt19937 generator(seed);
-
+    std::uniform_int_distribution<std::size_t> pick(0, weighted.size() - 1);
     for (int i = 0; i < requestCount; ++i)
-    {
-        int key = randomKeyFromSet(0, hotSetSize, generator);
-        requests.push_back(key);
-    }
-
-    return requests;
+        result.push_back(keyOf(weighted[pick(rng)]));
+    return result;
 }
 
-std::vector<int> Workload::generateSequentialScan(int requestCount, int startKey)
+std::vector<std::string> Workload::generateSequentialScan(
+    int requestCount, int startKey)
 {
-    validateKeyRange(startKey, requestCount);
-
-    std::vector<int> requests;
-    requests.reserve(static_cast<std::size_t>(requestCount));
-
+    validateRange(startKey, requestCount);
+    std::vector<std::string> result;
+    result.reserve(static_cast<std::size_t>(requestCount));
     for (int i = 0; i < requestCount; ++i)
-    {
-        requests.push_back(startKey + i);
-    }
-
-    return requests;
+        result.push_back(keyOf(startKey + i));
+    return result;
 }
 
-std::vector<int> Workload::generateChangingHotSet(int requestCount, int hotSetSize, int phaseLength, int firstStartKey, int secondStartKey, unsigned int seed)
+std::vector<std::string> Workload::generateChangingHotSet(
+    int requestCount, int hotSetSize, int phaseLength,
+    int firstStartKey, int secondStartKey, unsigned int seed)
 {
-    if (requestCount < 0)
-    {
-        throw std::invalid_argument("The number of requests cannot be negative.");
-    }
-
+    validateCount(requestCount);
     if (hotSetSize <= 0)
-    {
-        throw std::invalid_argument("The hot set size must be greater than zero.");
-    }
-
+        throw std::invalid_argument("hot set size must be positive");
     if (phaseLength < 0 || phaseLength > requestCount)
-    {
-        throw std::invalid_argument("The phase length must be between zero and request count.");
-    }
+        throw std::invalid_argument("phase length must be within request count");
 
-    validateKeyRange(firstStartKey, hotSetSize);
-    validateKeyRange(secondStartKey, hotSetSize);
-
+    validateRange(firstStartKey, hotSetSize);
+    validateRange(secondStartKey, hotSetSize);
     const long long firstEnd = static_cast<long long>(firstStartKey) + hotSetSize - 1;
-
     const long long secondEnd = static_cast<long long>(secondStartKey) + hotSetSize - 1;
+    if (static_cast<long long>(firstStartKey) <= secondEnd &&
+        static_cast<long long>(secondStartKey) <= firstEnd)
+        throw std::invalid_argument("the two hot sets must not overlap");
 
-    const bool rangesOverlap = static_cast<long long>(firstStartKey) <= secondEnd && static_cast<long long>(secondStartKey) <= firstEnd;
-
-    if (rangesOverlap)
-    {
-        throw std::invalid_argument("The two hot sets must contain different keys.");
-    }
-
-    std::vector<int> requests;
-    requests.reserve(static_cast<std::size_t>(requestCount));
-
-    std::mt19937 generator(seed);
+    std::mt19937 rng(seed);
+    std::uniform_int_distribution<int> offset(0, hotSetSize - 1);
+    std::vector<std::string> result;
+    result.reserve(static_cast<std::size_t>(requestCount));
 
     for (int i = 0; i < requestCount; ++i)
     {
-
-        if (i < phaseLength)
-        {
-            int key = randomKeyFromSet(firstStartKey, hotSetSize, generator);
-
-            requests.push_back(key);
-        }
-        else
-        {
-            int key = randomKeyFromSet(secondStartKey, hotSetSize, generator);
-
-            requests.push_back(key);
-        }
+        const int start = i < phaseLength ? firstStartKey : secondStartKey;
+        result.push_back(keyOf(start + offset(rng)));
     }
-
-    return requests;
+    return result;
 }
