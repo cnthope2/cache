@@ -2,7 +2,7 @@
 #include <stdexcept>
 #include "Cache.h"
 #include "DList.h"
-#include "hashtable.h"
+#include "Hashtable.h"
 
 class FIFOCache : public Cache
 {
