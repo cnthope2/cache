@@ -1,19 +1,17 @@
-#include "LRU.hpp"
+#include "LRU.h"
 #include <algorithm>
 
-using namespace std;
-
-LRUCache::LRUCache(size_t cap)
+LRUCache::LRUCache(std::size_t cap)
 {
     cap_ = cap;
 
     if (cap == 0)
     {
-        throw invalid_argument("capacity must be positive");
+        throw std::invalid_argument("capacity must be positive");
     }
 }
 
-bool LRUCache::get(const string &key, string &out)
+bool LRUCache::get(const std::string &key, std::string &out)
 {
     Node *n = index_.find(key);
 
@@ -31,8 +29,7 @@ bool LRUCache::get(const string &key, string &out)
     return true;
 }
 
-
-void LRUCache::put(const string &key, const string &value)
+void LRUCache::put(const std::string &key, const std::string &value)
 {
     Node *n = index_.find(key);
 
@@ -54,7 +51,7 @@ void LRUCache::put(const string &key, const string &value)
     index_.insert(key, nn);
 }
 
-bool LRUCache::remove(const string &key)
+bool LRUCache::remove(const std::string &key)
 {
     Node *n = index_.find(key);
 
@@ -70,45 +67,40 @@ bool LRUCache::remove(const string &key)
     return true;
 }
 
-
 void LRUCache::clear()
 {
     index_.clear();
     order_.clear();
 }
 
-vector<pair<string, string>> LRUCache::display() const
+std::vector<std::pair<std::string, std::string>> LRUCache::display() const
 {
-    vector<pair<string, string>> v;
+    std::vector<std::pair<std::string, std::string>> v;
 
     for (Node *n = order_.begin(); n != order_.end(); n = n->next)
     {
-        v.push_back(make_pair(n->key, n->value));
+        v.push_back(std::make_pair(n->key, n->value));
     }
 
-    reverse(v.begin(), v.end());
+    std::reverse(v.begin(), v.end());
 
     return v;
 }
 
-
-size_t LRUCache::size() const
+std::size_t LRUCache::size() const
 {
     return order_.size();
 }
 
-
-size_t LRUCache::capacity() const
+std::size_t LRUCache::capacity() const
 {
     return cap_;
 }
 
-
-string LRUCache::policyName() const
+std::string LRUCache::policyName() const
 {
     return "LRU";
 }
-
 
 void LRUCache::evictLeastRecent()
 {
@@ -118,6 +110,8 @@ void LRUCache::evictLeastRecent()
     {
         return;
     }
+
+    lastEvicted = victim->key;
 
     index_.erase(victim->key);
     order_.unlink(victim);

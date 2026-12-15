@@ -1,7 +1,4 @@
-#include "HashTable.hpp"
-
-using namespace std;
-
+#include "HashTable.h"
 
 HashTable::HashTable()
 {
@@ -10,18 +7,17 @@ HashTable::HashTable()
     buckets = new Entry *[bucketCount]();
 }
 
-
 HashTable::~HashTable()
 {
     clear();
     delete[] buckets;
 }
 
-size_t HashTable::hashKey(const string &s)
+std::size_t HashTable::hashKey(const std::string &s)
 {
-    size_t h = 5381;
+    std::size_t h = 5381;
 
-    for (size_t i = 0; i < s.size(); ++i)
+    for (std::size_t i = 0; i < s.size(); ++i)
     {
         h = h * 33 + static_cast<unsigned char>(s[i]);
     }
@@ -29,14 +25,12 @@ size_t HashTable::hashKey(const string &s)
     return h;
 }
 
-
-size_t HashTable::indexFor(const string &key, size_t n)
+std::size_t HashTable::indexFor(const std::string &key, std::size_t n)
 {
     return hashKey(key) % n;
 }
 
-
-Node *HashTable::find(const string &key) const
+Node *HashTable::find(const std::string &key) const
 {
     Entry *e = buckets[indexFor(key, bucketCount)];
 
@@ -52,9 +46,10 @@ Node *HashTable::find(const string &key) const
 
     return nullptr;
 }
-void HashTable::insert(const string &key, Node *node)
+
+void HashTable::insert(const std::string &key, Node *node)
 {
-    size_t idx = indexFor(key, bucketCount);
+    std::size_t idx = indexFor(key, bucketCount);
 
     Entry *e = buckets[idx];
 
@@ -69,7 +64,6 @@ void HashTable::insert(const string &key, Node *node)
         e = e->next;
     }
 
- 
     if ((count + 1) * 4 > bucketCount * 3)
     {
         rehash(bucketCount * 2);
@@ -85,9 +79,9 @@ void HashTable::insert(const string &key, Node *node)
     ++count;
 }
 
-bool HashTable::erase(const string &key)
+bool HashTable::erase(const std::string &key)
 {
-    size_t idx = indexFor(key, bucketCount);
+    std::size_t idx = indexFor(key, bucketCount);
 
     Entry *cur = buckets[idx];
     Entry *prev = nullptr;
@@ -120,7 +114,7 @@ bool HashTable::erase(const string &key)
 
 void HashTable::clear()
 {
-    for (size_t i = 0; i < bucketCount; ++i)
+    for (std::size_t i = 0; i < bucketCount; ++i)
     {
         Entry *cur = buckets[i];
 
@@ -137,30 +131,28 @@ void HashTable::clear()
     count = 0;
 }
 
-size_t HashTable::size() const
+std::size_t HashTable::size() const
 {
     return count;
 }
-
 
 bool HashTable::empty() const
 {
     return count == 0;
 }
 
-
-void HashTable::rehash(size_t newCount)
+void HashTable::rehash(std::size_t newCount)
 {
     Entry **nb = new Entry *[newCount]();
 
-    for (size_t i = 0; i < bucketCount; ++i)
+    for (std::size_t i = 0; i < bucketCount; ++i)
     {
         Entry *cur = buckets[i];
 
         while (cur != nullptr)
         {
             Entry *nxt = cur->next;
-            size_t idx = indexFor(cur->key, newCount);
+            std::size_t idx = indexFor(cur->key, newCount);
 
             cur->next = nb[idx];
             nb[idx] = cur;

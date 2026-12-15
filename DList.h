@@ -1,18 +1,17 @@
 #pragma once
 #include <string>
 #include <cstddef>
-using namespace std;
 
 struct Node
 {
-    string key;
-    string value;
+    std::string key;
+    std::string value;
     Node *prev;
     Node *next;
 
     Node();
 
-    Node(const string &k, const string &v);
+    Node(const std::string &k, const std::string &v);
 };
 
 class DList
@@ -25,25 +24,19 @@ public:
 
     void pushFront(Node *n);
 
-
     void pushBack(Node *n);
-
 
     void unlink(Node *n);
 
-
     void moveToFront(Node *n);
 
-  
     Node *front() const;
 
- 
     Node *back() const;
 
     bool empty() const;
 
-
-    size_t size() const;
+    std::size_t size() const;
 
     void clear();
 
@@ -54,8 +47,7 @@ public:
 private:
     Node *head;
     Node *tail;
-    size_t count;
-
+    std::size_t count;
 
     void insertAfter(Node *pos, Node *n);
 };

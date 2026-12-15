@@ -1,6 +1,6 @@
 #include "Adaptive.h"
-#include "FIFO.hpp"
-#include "LRU.hpp"
+#include "FIFO.h"
+#include "LRU.h"
 #include <stdexcept>
 
 std::unique_ptr<Cache> AdaptiveCache::makeCache(Mode policy, std::size_t cap)
@@ -47,7 +47,7 @@ bool AdaptiveCache::get(const std::string &key, std::string &out)
     const bool hit = main_->get(key, out);
     absorb(before);
 
-    window_.push(key); 
+    window_.push(key);
 
     if (mode_ == Mode::Automatic)
     {
@@ -56,7 +56,7 @@ bool AdaptiveCache::get(const std::string &key, std::string &out)
             if (window_.size() >= windowLimit_)
                 evaluatePolicy();
         }
-        else if (++getsSinceEval_ >= interval_) 
+        else if (++getsSinceEval_ >= interval_)
         {
             evaluatePolicy();
         }

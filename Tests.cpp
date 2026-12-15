@@ -1,8 +1,8 @@
 #include "Adaptive.h"
-#include "DList.hpp"
-#include "FIFO.hpp"
-#include "HashTable.hpp"
-#include "LRU.hpp"
+#include "DList.h"
+#include "FIFO.h"
+#include "HashTable.h"
+#include "LRU.h"
 #include "RingBuffer.h"
 #include "Workload.h"
 #include <iostream>

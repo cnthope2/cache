@@ -1,18 +1,16 @@
-#include "FIFO.hpp"
+#include "FIFO.h"
 
-using namespace std;
-
-
-FIFOCache::FIFOCache(size_t cap)
+FIFOCache::FIFOCache(std::size_t cap)
 {
     cap_ = cap;
 
     if (cap == 0)
     {
-        throw invalid_argument("capacity must be positive");
+        throw std::invalid_argument("capacity must be positive");
     }
 }
-bool FIFOCache::get(const string &key, string &out)
+
+bool FIFOCache::get(const std::string &key, std::string &out)
 {
     Node *n = index_.find(key);
 
@@ -28,8 +26,7 @@ bool FIFOCache::get(const string &key, string &out)
     return true;
 }
 
-
-void FIFOCache::put(const string &key, const string &value)
+void FIFOCache::put(const std::string &key, const std::string &value)
 {
     Node *n = index_.find(key);
 
@@ -50,7 +47,7 @@ void FIFOCache::put(const string &key, const string &value)
     index_.insert(key, nn);
 }
 
-bool FIFOCache::remove(const string &key)
+bool FIFOCache::remove(const std::string &key)
 {
     Node *n = index_.find(key);
 
@@ -66,43 +63,38 @@ bool FIFOCache::remove(const string &key)
     return true;
 }
 
-
 void FIFOCache::clear()
 {
     index_.clear();
     order_.clear();
 }
 
-
-vector<pair<string, string>> FIFOCache::display() const
+std::vector<std::pair<std::string, std::string>> FIFOCache::display() const
 {
-    vector<pair<string, string>> v;
+    std::vector<std::pair<std::string, std::string>> v;
 
     for (Node *n = order_.begin(); n != order_.end(); n = n->next)
     {
-        v.push_back(make_pair(n->key, n->value));
+        v.push_back(std::make_pair(n->key, n->value));
     }
 
     return v;
 }
 
-
-size_t FIFOCache::size() const
+std::size_t FIFOCache::size() const
 {
     return order_.size();
 }
 
-size_t FIFOCache::capacity() const
+std::size_t FIFOCache::capacity() const
 {
     return cap_;
 }
 
-
-string FIFOCache::policyName() const
+std::string FIFOCache::policyName() const
 {
     return "FIFO";
 }
-
 
 void FIFOCache::evictOldest()
 {
@@ -112,6 +104,8 @@ void FIFOCache::evictOldest()
     {
         return;
     }
+
+    lastEvicted = victim->key;
 
     index_.erase(victim->key);
     order_.unlink(victim);
