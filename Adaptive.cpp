@@ -29,8 +29,8 @@ AdaptiveCache::AdaptiveCache(std::size_t capacity, std::size_t windowSize,
       lastLruHits_(0),
       lastEvalSize_(0)
 {
-    if (evaluationInterval == 0)
-        throw std::invalid_argument("evaluation interval must be positive");
+    if (windowSize == 0 || evaluationInterval == 0)
+        throw std::invalid_argument("window size and evaluation interval must be positive");
 }
 
 void AdaptiveCache::absorb(const CacheStats &before)
@@ -61,6 +61,7 @@ bool AdaptiveCache::get(const std::string &key, std::string &out)
             evaluatePolicy();
         }
     }
+
     return hit;
 }
 
@@ -69,6 +70,9 @@ void AdaptiveCache::put(const std::string &key, const std::string &value)
     const CacheStats before = main_->stats();
     main_->put(key, value);
     absorb(before);
+
+    if (main_->stats().evictions > before.evictions)
+        lastEvicted = main_->lastEvictedKey();
 }
 
 bool AdaptiveCache::remove(const std::string &key)
@@ -79,9 +83,26 @@ bool AdaptiveCache::remove(const std::string &key)
 void AdaptiveCache::clear()
 {
     main_->clear();
+    fifoShadow_->clear();
+    lruShadow_->clear();
+
+    main_->resetStats();
+    fifoShadow_->resetStats();
+    lruShadow_->resetStats();
+
+    lastEvicted.clear();
+
     window_.clear();
+
     firstEvalDone_ = false;
     getsSinceEval_ = 0;
+
+    evaluationCount_ = 0;
+    switchCount_ = 0;
+
+    lastFifoHits_ = 0;
+    lastLruHits_ = 0;
+    lastEvalSize_ = 0;
 }
 
 std::vector<std::pair<std::string, std::string>> AdaptiveCache::display() const
@@ -89,8 +110,15 @@ std::vector<std::pair<std::string, std::string>> AdaptiveCache::display() const
     return main_->display();
 }
 
-std::size_t AdaptiveCache::size() const { return main_->size(); }
-std::size_t AdaptiveCache::capacity() const { return capacity_; }
+std::size_t AdaptiveCache::size() const
+{
+    return main_->size();
+}
+
+std::size_t AdaptiveCache::capacity() const
+{
+    return capacity_;
+}
 
 std::string AdaptiveCache::policyName() const
 {
@@ -102,9 +130,12 @@ void AdaptiveCache::switchTo(Mode policy)
 {
     if (policy == active_)
         return;
+
     std::unique_ptr<Cache> next = makeCache(policy, capacity_);
+
     for (const auto &entry : main_->display())
         next->put(entry.first, entry.second);
+
     main_ = std::move(next);
     active_ = policy;
 }
@@ -112,14 +143,22 @@ void AdaptiveCache::switchTo(Mode policy)
 void AdaptiveCache::setMode(Mode mode)
 {
     mode_ = mode;
+
     if (mode == Mode::FIFO)
         switchTo(Mode::FIFO);
     else if (mode == Mode::LRU)
         switchTo(Mode::LRU);
 }
 
-AdaptiveCache::Mode AdaptiveCache::mode() const { return mode_; }
-AdaptiveCache::Mode AdaptiveCache::activePolicy() const { return active_; }
+AdaptiveCache::Mode AdaptiveCache::mode() const
+{
+    return mode_;
+}
+
+AdaptiveCache::Mode AdaptiveCache::activePolicy() const
+{
+    return active_;
+}
 
 void AdaptiveCache::evaluatePolicy()
 {
@@ -132,14 +171,18 @@ void AdaptiveCache::evaluatePolicy()
 
     fifoShadow_->clear();
     fifoShadow_->resetStats();
+
     lruShadow_->clear();
     lruShadow_->resetStats();
+
     for (std::size_t i = 0; i < window_.size(); ++i)
     {
         const std::string &key = window_.at(i);
         std::string v;
+
         if (!fifoShadow_->get(key, v))
             fifoShadow_->put(key, "1");
+
         if (!lruShadow_->get(key, v))
             lruShadow_->put(key, "1");
     }
@@ -149,6 +192,7 @@ void AdaptiveCache::evaluatePolicy()
     lastEvalSize_ = window_.size();
 
     Mode best = active_;
+
     if (lastFifoHits_ > lastLruHits_)
         best = Mode::FIFO;
     else if (lastLruHits_ > lastFifoHits_)
@@ -161,17 +205,46 @@ void AdaptiveCache::evaluatePolicy()
     }
 }
 
-std::size_t AdaptiveCache::evaluationCount() const { return evaluationCount_; }
-std::size_t AdaptiveCache::policySwitchCount() const { return switchCount_; }
-std::size_t AdaptiveCache::windowSize() const { return windowLimit_; }
-std::size_t AdaptiveCache::evaluationInterval() const { return interval_; }
-std::size_t AdaptiveCache::requestsInWindow() const { return window_.size(); }
-std::size_t AdaptiveCache::fifoShadowHits() const { return lastFifoHits_; }
-std::size_t AdaptiveCache::lruShadowHits() const { return lastLruHits_; }
+std::size_t AdaptiveCache::evaluationCount() const
+{
+    return evaluationCount_;
+}
+
+std::size_t AdaptiveCache::policySwitchCount() const
+{
+    return switchCount_;
+}
+
+std::size_t AdaptiveCache::windowSize() const
+{
+    return windowLimit_;
+}
+
+std::size_t AdaptiveCache::evaluationInterval() const
+{
+    return interval_;
+}
+
+std::size_t AdaptiveCache::requestsInWindow() const
+{
+    return window_.size();
+}
+
+std::size_t AdaptiveCache::fifoShadowHits() const
+{
+    return lastFifoHits_;
+}
+
+std::size_t AdaptiveCache::lruShadowHits() const
+{
+    return lastLruHits_;
+}
+
 double AdaptiveCache::fifoWindowHitRate() const
 {
     return lastEvalSize_ ? 100.0 * lastFifoHits_ / lastEvalSize_ : 0.0;
 }
+
 double AdaptiveCache::lruWindowHitRate() const
 {
     return lastEvalSize_ ? 100.0 * lastLruHits_ / lastEvalSize_ : 0.0;

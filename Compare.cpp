@@ -68,7 +68,7 @@ void compareKeys(const std::vector<std::string> &keys, std::size_t capacity)
 {
     FIFOCache fifo(capacity);
     LRUCache lru(capacity);
-    AdaptiveCache adaptive(capacity);
+    AdaptiveCache adaptive(capacity, 100, 25, AdaptiveCache::Mode::Automatic);
 
     runKeys(fifo, keys);
     runKeys(lru, keys);
@@ -81,7 +81,7 @@ void compareRequests(const std::vector<Request> &reqs, std::size_t capacity)
 {
     FIFOCache fifo(capacity);
     LRUCache lru(capacity);
-    AdaptiveCache adaptive(capacity);
+    AdaptiveCache adaptive(capacity, 100, 25, AdaptiveCache::Mode::Automatic);
 
     runOps(fifo, reqs);
     runOps(lru, reqs);

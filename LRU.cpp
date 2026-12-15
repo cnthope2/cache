@@ -3,12 +3,10 @@
 
 LRUCache::LRUCache(std::size_t cap)
 {
-    cap_ = cap;
-
     if (cap == 0)
-    {
         throw std::invalid_argument("capacity must be positive");
-    }
+
+    cap_ = cap;
 }
 
 bool LRUCache::get(const std::string &key, std::string &out)
@@ -31,6 +29,8 @@ bool LRUCache::get(const std::string &key, std::string &out)
 
 void LRUCache::put(const std::string &key, const std::string &value)
 {
+    lastEvicted.clear();
+
     Node *n = index_.find(key);
 
     if (n != nullptr)
@@ -41,9 +41,7 @@ void LRUCache::put(const std::string &key, const std::string &value)
     }
 
     if (order_.size() >= cap_)
-    {
         evictLeastRecent();
-    }
 
     Node *nn = new Node(key, value);
 
@@ -56,9 +54,7 @@ bool LRUCache::remove(const std::string &key)
     Node *n = index_.find(key);
 
     if (n == nullptr)
-    {
         return false;
-    }
 
     index_.erase(key);
     order_.unlink(n);
@@ -71,6 +67,7 @@ void LRUCache::clear()
 {
     index_.clear();
     order_.clear();
+    lastEvicted.clear();
 }
 
 std::vector<std::pair<std::string, std::string>> LRUCache::display() const
@@ -78,9 +75,7 @@ std::vector<std::pair<std::string, std::string>> LRUCache::display() const
     std::vector<std::pair<std::string, std::string>> v;
 
     for (Node *n = order_.begin(); n != order_.end(); n = n->next)
-    {
         v.push_back(std::make_pair(n->key, n->value));
-    }
 
     std::reverse(v.begin(), v.end());
 
@@ -107,9 +102,7 @@ void LRUCache::evictLeastRecent()
     Node *victim = order_.back();
 
     if (victim == nullptr)
-    {
         return;
-    }
 
     lastEvicted = victim->key;
 

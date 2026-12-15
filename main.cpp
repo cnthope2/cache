@@ -1,423 +1,565 @@
-#include "Adaptive.h"
-#include "Workload.h"
-#include <cstdlib>
-#include <fstream>
+
+#include <algorithm>
+#include <cctype>
 #include <iomanip>
 #include <iostream>
-#include <memory>
-#include <random>
 #include <sstream>
 #include <string>
 #include <vector>
+#include <limits>
+#include "Adaptive.h"
+#include "Cache.h"
+#include "Compare.h"
+#include "FIFO.h"
+#include "LRU.h"
+#include "Replay.h"
+#include "Workload.h"
 
-namespace
+using namespace std;
+
+static const long long LIMIT = 10000000;
+
+static string upper(string s)
 {
-    std::unique_ptr<AdaptiveCache> cache;
-    unsigned int randomSeed = 1;
-    std::vector<std::string> lastSequence; // last generated workload (GET keys)
+    transform(s.begin(), s.end(), s.begin(),
+              [](unsigned char c)
+              {
+                  return static_cast<char>(toupper(c));
+              });
 
-    void printHelp()
-    {
-        std::cout
-            << "Commands:\n"
-            << "  CREATE <capacity> [W E]        new empty cache (default W=100, E=25, mode FIFO)\n"
-            << "  PUT <key> <value>\n"
-            << "  GET <key>\n"
-            << "  REMOVE <key>\n"
-            << "  DISPLAY\n"
-            << "  STATS\n"
-            << "  MODE <FIFO|LRU|ADAPTIVE>\n"
-            << "  CLEAR\n"
-            << "  SEED <seed> [length] [keyCount]  set seed; with length, generate a random sequence\n"
-            << "  SAVE <file>                      save the last generated sequence\n"
-            << "  REPLAY <REPEATED|SCAN|CHANGING> <count> [hotSetSize]\n"
-            << "  REPLAY SAVED                     replay the last generated sequence\n"
-            << "  REPLAY FILE <file>               lines: GET k | PUT k v | REMOVE k\n"
-            << "  COMPARE <REPEATED|SCAN|CHANGING|SAVED> [count] [hotSetSize]\n"
-            << "  HELP\n"
-            << "  EXIT\n";
-    }
+    return s;
+}
 
-    bool requireCache()
-    {
-        if (cache)
-            return true;
-        std::cout << "Create a cache first using CREATE.\n";
+static bool readInteger(const string &s, long long &value)
+{
+    istringstream in(s);
+
+    if (!(in >> value))
         return false;
-    }
 
-    std::vector<std::string> makeWorkload(const std::string &type, int count, int hot)
+    string extra;
+    return !(in >> extra);
+}
+
+static bool hasExtra(istringstream &in)
+{
+    string extra;
+    return static_cast<bool>(in >> extra);
+}
+
+static Cache *makeCache(const string &mode, size_t cap)
+{
+    if (mode == "LRU")
+        return new LRUCache(cap);
+
+    if (mode == "ADAPTIVE")
+        return new AdaptiveCache(cap, 100, 25, AdaptiveCache::Mode::Automatic);
+
+    return new FIFOCache(cap);
+}
+
+static string activePolicy(const Cache &c)
+{
+    return c.policyName().find("FIFO") != string::npos ? "FIFO" : "LRU";
+}
+
+static size_t policySwitches(const Cache &c)
+{
+    const AdaptiveCache *ad = dynamic_cast<const AdaptiveCache *>(&c);
+
+    return ad != nullptr ? ad->policySwitchCount() : 0;
+}
+
+static Cache *switchMode(Cache *old, const string &mode)
+{
+    Cache *nc = makeCache(mode, old->capacity());
+
+    auto items = old->display();
+
+    for (const auto &p : items)
+        nc->put(p.first, p.second);
+
+    nc->setStats(old->stats());
+
+    delete old;
+
+    return nc;
+}
+
+static void printStats(const Cache &c, const string &mode)
+{
+    const CacheStats &s = c.stats();
+    size_t total = s.hits + s.misses;
+
+    if (mode == "ADAPTIVE")
+        cout << "Mode: ADAPTIVE (active: " << activePolicy(c) << ")\n";
+    else
+        cout << "Mode: " << mode << "\n";
+
+    cout << "Capacity: " << c.capacity() << "   Size: " << c.size() << "\n";
+    cout << "Hits: " << s.hits << "   Misses: " << s.misses << "\n";
+
+    if (total == 0)
+        cout << "Hit rate: N/A\n";
+    else
+        cout << "Hit rate: " << fixed << setprecision(2)
+             << (100.0 * s.hits / total) << "%\n";
+
+    cout << "Evictions: " << s.evictions << "\n";
+    cout << "Policy switches: " << policySwitches(c) << "\n";
+
+    const AdaptiveCache *ad = dynamic_cast<const AdaptiveCache *>(&c);
+
+    if (ad != nullptr)
     {
-        if (count <= 0)
-            throw std::invalid_argument("request count must be positive");
-        if (type == "REPEATED")
-            return Workload::generateRepeatedHotSet(count, hot, randomSeed);
-        if (type == "SCAN")
-            return Workload::generateScanWithHotSet(hot, 10, count);
-        if (type == "CHANGING")
+        cout << "Evaluations: " << ad->evaluationCount() << "\n";
+        cout << "Window hit rate: FIFO " << fixed << setprecision(2)
+             << ad->fifoWindowHitRate() << "%, LRU "
+             << ad->lruWindowHitRate() << "%\n";
+    }
+}
+
+static void printDisplay(const Cache &c)
+{
+    auto items = c.display();
+
+    if (activePolicy(c) == "FIFO")
+        cout << "[FIFO] oldest -> newest\n";
+    else
+        cout << "[LRU] least recently used -> most recently used\n";
+
+    if (items.empty())
+        cout << "  (empty)\n";
+    else
+    {
+        cout << "  ";
+
+        for (size_t i = 0; i < items.size(); ++i)
         {
-            std::vector<std::string> r =
-                Workload::generateChangingHotSet(count, hot, count / 2, 0, 10000, randomSeed);
-            for (int i = 0; i < hot; ++i) // final revisit of the second hot set
-                r.push_back(std::to_string(10000 + i));
-            return r;
+            if (i > 0)
+                cout << ", ";
+
+            cout << items[i].first << "=" << items[i].second;
         }
-        throw std::invalid_argument("unknown workload type");
+
+        cout << "\n";
     }
 
-    // GET each key; on a miss load it with PUT (normal cache-aside usage).
-    void run(AdaptiveCache &c, const std::vector<std::string> &keys)
-    {
-        for (const std::string &key : keys)
-        {
-            std::string v;
-            if (!c.get(key, v))
-                c.put(key, "value_" + key);
-        }
-    }
+    cout << "  size " << c.size() << "/" << c.capacity() << "\n";
+}
 
-    void replayFile(const std::string &path)
-    {
-        std::ifstream in(path);
-        if (!in)
-            throw std::runtime_error("cannot open file " + path);
-        std::string line;
-        std::size_t n = 0;
-        while (std::getline(in, line))
-        {
-            std::istringstream ls(line);
-            std::string op, key, value;
-            ls >> op >> key;
-            if (op.empty())
-                continue;
-            if (op == "GET")
-            {
-                std::string v;
-                cache->get(key, v);
-            }
-            else if (op == "PUT")
-            {
-                ls >> value;
-                cache->put(key, value);
-            }
-            else if (op == "REMOVE")
-                cache->remove(key);
-            else
-                throw std::runtime_error("bad line: " + line);
-            ++n;
-        }
-        std::cout << "Replayed " << n << " operations from file.\n";
-    }
-
-    void printStats(const AdaptiveCache &c)
-    {
-        const CacheStats &s = c.stats();
-        const std::size_t total = s.hits + s.misses;
-        std::cout << "Policy: " << c.policyName() << '\n'
-                  << "Capacity: " << c.capacity() << "  Size: " << c.size() << '\n'
-                  << "Hits: " << s.hits << '\n'
-                  << "Misses: " << s.misses << '\n';
-        if (total == 0)
-            std::cout << "Hit rate: N/A\n";
-        else
-            std::cout << "Hit rate: " << std::fixed << std::setprecision(2)
-                      << 100.0 * s.hits / total << "%\n";
-        std::cout << "Evictions: " << s.evictions << '\n';
-        if (c.mode() == AdaptiveCache::Mode::Automatic)
-        {
-            std::cout << "Window W=" << c.windowSize() << " E=" << c.evaluationInterval() << '\n'
-                      << "Evaluations: " << c.evaluationCount() << '\n'
-                      << "Policy switches: " << c.policySwitchCount() << '\n';
-            if (c.evaluationCount() > 0)
-                std::cout << "Last evaluation - FIFO shadow: " << c.fifoWindowHitRate()
-                          << "%, LRU shadow: " << c.lruWindowHitRate() << "%\n";
-        }
-    }
-
-    void printRow(const std::string &name, const AdaptiveCache &c, bool adaptive)
-    {
-        const CacheStats &s = c.stats();
-        const std::size_t total = s.hits + s.misses;
-        std::cout << std::left << std::setw(10) << name << std::right
-                  << std::setw(8) << total << std::setw(8) << s.hits
-                  << std::setw(8) << s.misses << std::setw(10) << std::fixed
-                  << std::setprecision(2) << (total ? 100.0 * s.hits / total : 0.0) << "%"
-                  << std::setw(11) << s.evictions << std::setw(10)
-                  << (adaptive ? std::to_string(c.policySwitchCount()) : std::string("N/A"))
-                  << '\n';
-    }
-
-    void compare(const std::vector<std::string> &keys, const AdaptiveCache &cfg)
-    {
-        AdaptiveCache f(cfg.capacity(), cfg.windowSize(), cfg.evaluationInterval(), AdaptiveCache::Mode::FIFO);
-        AdaptiveCache l(cfg.capacity(), cfg.windowSize(), cfg.evaluationInterval(), AdaptiveCache::Mode::LRU);
-        AdaptiveCache a(cfg.capacity(), cfg.windowSize(), cfg.evaluationInterval(), AdaptiveCache::Mode::Automatic);
-        run(f, keys);
-        run(l, keys);
-        run(a, keys);
-        std::cout << "Capacity " << cfg.capacity() << ", W=" << cfg.windowSize()
-                  << ", E=" << cfg.evaluationInterval() << ", " << keys.size() << " requests\n"
-                  << std::left << std::setw(10) << "Policy" << std::right
-                  << std::setw(8) << "GETs" << std::setw(8) << "Hits" << std::setw(8) << "Misses"
-                  << std::setw(11) << "Hit rate" << std::setw(11) << "Evictions"
-                  << std::setw(10) << "Switches" << '\n';
-        printRow("FIFO", f, false);
-        printRow("LRU", l, false);
-        printRow("ADAPTIVE", a, true);
-    }
+static void printHelp()
+{
+    cout << "Commands:\n"
+         << "  CREATE <capacity> [FIFO|LRU|ADAPTIVE]\n"
+         << "  PUT <key> <value>\n"
+         << "  GET <key>\n"
+         << "  REMOVE <key>\n"
+         << "  DISPLAY\n"
+         << "  STATS\n"
+         << "  MODE FIFO|LRU|ADAPTIVE\n"
+         << "  CLEAR\n"
+         << "  SEED <length> [seed]\n"
+         << "  REPLAY [file]\n"
+         << "  COMPARE HOT|SCAN|CHANGING <capacity> <requests> [hotSize]\n"
+         << "  COMPARE SEED <capacity>\n"
+         << "  HELP\n"
+         << "  EXIT\n";
 }
 
 int main()
 {
-    std::cout << "Adaptive Cache Engine\nType HELP for commands.\n";
-    std::string line;
+    Cache *cache = nullptr;
+    string mode = "FIFO";
+    string line;
 
-    while (std::cout << "> " && std::getline(std::cin, line))
+    vector<Request> workload;
+    unsigned int currentSeed = 1;
+
+    cout << "Adaptive Cache Engine. Type EXIT to quit. (HELP for commands)\n";
+
+    while (true)
     {
-        std::istringstream input(line);
-        std::string command;
-        input >> command;
-        if (command.empty())
+        cout << "cache> ";
+
+        if (!getline(cin, line))
+            break;
+
+        istringstream in(line);
+        string cmd;
+
+        if (!(in >> cmd))
             continue;
 
-        try
+        cmd = upper(cmd);
+
+        if (cmd == "EXIT")
         {
-            if (command == "HELP")
-                printHelp();
-            else if (command == "EXIT")
+            if (hasExtra(in))
+                cout << "ERROR: EXIT takes no arguments\n";
+            else
                 break;
-            else if (command == "CREATE")
+
+            continue;
+        }
+
+        if (cmd == "HELP")
+        {
+            if (hasExtra(in))
+                cout << "ERROR: HELP takes no arguments\n";
+            else
+                printHelp();
+
+            continue;
+        }
+
+        if (cmd == "CREATE")
+        {
+            string capText;
+            long long cap;
+
+            if (!(in >> capText) || !readInteger(capText, cap) ||
+                cap <= 0 || cap > LIMIT)
             {
-                long long cap, w = 100, e = 25;
-                if (!(input >> cap))
-                {
-                    std::cout << "Usage: CREATE <capacity> [W E]\n";
-                    continue;
-                }
-                if (cap <= 0)
-                {
-                    std::cout << "Error: capacity must be a positive integer.\n";
-                    continue;
-                }
-                if (input >> w)
-                {
-                    if (!(input >> e))
-                    {
-                        std::cout << "Usage: CREATE <capacity> [W E]\n";
-                        continue;
-                    }
-                }
-                if (w <= 0 || e <= 0)
-                {
-                    std::cout << "Error: W and E must be positive.\n";
-                    continue;
-                }
-                cache.reset(new AdaptiveCache(static_cast<std::size_t>(cap),
-                                              static_cast<std::size_t>(w),
-                                              static_cast<std::size_t>(e)));
-                std::cout << "Created cache with capacity " << cap << " (mode FIFO).\n";
+                cout << "ERROR: capacity must be a positive integer not exceeding "
+                     << LIMIT << "\n";
+                continue;
             }
-            else if (command == "PUT")
+
+            string m = mode;
+            string extra;
+
+            if (in >> extra)
             {
-                std::string key, value;
-                if (!(input >> key >> value))
+                m = upper(extra);
+
+                if (m != "FIFO" && m != "LRU" && m != "ADAPTIVE")
                 {
-                    std::cout << "Usage: PUT <key> <value>\n";
+                    cout << "ERROR: usage: CREATE <capacity> [FIFO|LRU|ADAPTIVE]\n";
                     continue;
                 }
-                if (requireCache())
+
+                if (hasExtra(in))
                 {
-                    const std::size_t ev = cache->stats().evictions;
-                    cache->put(key, value);
-                    std::cout << (cache->stats().evictions > ev ? "OK (evicted)\n" : "OK\n");
-                }
-            }
-            else if (command == "GET")
-            {
-                std::string key, value;
-                if (!(input >> key))
-                {
-                    std::cout << "Usage: GET <key>\n";
+                    cout << "ERROR: too many arguments\n";
                     continue;
-                }
-                if (requireCache())
-                {
-                    if (cache->get(key, value))
-                        std::cout << "HIT: " << value << '\n';
-                    else
-                        std::cout << "MISS: key not found\n";
                 }
             }
-            else if (command == "REMOVE")
+
+            Cache *next = makeCache(m, static_cast<size_t>(cap));
+
+            delete cache;
+            cache = next;
+            mode = m;
+
+            cout << "OK: cache created (capacity " << cap
+                 << ", mode " << mode << ")\n";
+
+            continue;
+        }
+
+        if (cmd == "SEED")
+        {
+            string lenText;
+            string seedText;
+            long long len;
+            long long seed = 1;
+
+            if (!(in >> lenText) || !readInteger(lenText, len) ||
+                len <= 0 || len > LIMIT)
             {
-                std::string key;
-                if (!(input >> key))
-                {
-                    std::cout << "Usage: REMOVE <key>\n";
-                    continue;
-                }
-                if (requireCache())
-                    std::cout << (cache->remove(key) ? "Removed\n" : "NOT PRESENT (no change)\n");
+                cout << "ERROR: usage: SEED <length> [seed]\n";
+                continue;
             }
-            else if (command == "DISPLAY")
+
+            if (in >> seedText)
             {
-                if (requireCache())
+                if (!readInteger(seedText, seed) ||
+                    seed < 0 ||
+                    seed > numeric_limits<unsigned int>::max())
                 {
-                    std::cout << (cache->activePolicy() == AdaptiveCache::Mode::FIFO
-                                      ? "[FIFO] oldest -> newest (insertion order)\n"
-                                      : "[LRU] least recently used -> most recently used\n");
-                    for (const auto &item : cache->display())
-                        std::cout << "  " << item.first << " = " << item.second << '\n';
-                    std::cout << "  size " << cache->size() << "/" << cache->capacity() << '\n';
-                }
-            }
-            else if (command == "STATS")
-            {
-                if (requireCache())
-                    printStats(*cache);
-            }
-            else if (command == "MODE")
-            {
-                std::string mode;
-                if (!(input >> mode))
-                {
-                    std::cout << "Usage: MODE <FIFO|LRU|ADAPTIVE>\n";
+                    cout << "ERROR: seed must be a valid non-negative integer\n";
                     continue;
-                }
-                if (!requireCache())
-                    continue;
-                if (mode == "FIFO")
-                    cache->setMode(AdaptiveCache::Mode::FIFO);
-                else if (mode == "LRU")
-                    cache->setMode(AdaptiveCache::Mode::LRU);
-                else if (mode == "ADAPTIVE")
-                    cache->setMode(AdaptiveCache::Mode::Automatic);
-                else
-                {
-                    std::cout << "Unknown mode.\n";
-                    continue;
-                }
-                std::cout << "Mode: " << cache->policyName() << '\n';
-            }
-            else if (command == "CLEAR")
-            {
-                if (requireCache())
-                {
-                    cache->clear();
-                    std::cout << "Cache cleared.\n";
                 }
             }
-            else if (command == "SEED")
+
+            if (hasExtra(in))
             {
-                long long length = 0, keyCount = 8;
-                if (!(input >> randomSeed))
-                {
-                    std::cout << "Usage: SEED <seed> [length] [keyCount]\n";
-                    continue;
-                }
-                std::cout << "Seed set to " << randomSeed << '\n';
-                if (input >> length)
-                {
-                    input >> keyCount;
-                    if (length <= 0 || keyCount <= 0)
-                    {
-                        std::cout << "Error: length and keyCount must be positive.\n";
-                        continue;
-                    }
-                    std::mt19937 rng(randomSeed);
-                    std::uniform_int_distribution<long long> pick(0, keyCount - 1);
-                    lastSequence.clear();
-                    for (long long i = 0; i < length; ++i)
-                    {
-                        const long long k = pick(rng);
-                        lastSequence.push_back(keyCount <= 26 ? std::string(1, char('A' + k))
-                                                              : "K" + std::to_string(k));
-                    }
-                    std::cout << "Generated " << length << " random requests (saved; use REPLAY SAVED).\n";
-                }
+                cout << "ERROR: too many arguments\n";
+                continue;
             }
-            else if (command == "SAVE")
+
+            currentSeed = static_cast<unsigned int>(seed);
+            workload = generateOps(static_cast<int>(len), currentSeed);
+
+            if (saveOps(workload, "workload.txt"))
             {
-                std::string path;
-                if (!(input >> path) || lastSequence.empty())
-                {
-                    std::cout << "Usage: SAVE <file> (needs a generated sequence)\n";
-                    continue;
-                }
-                std::ofstream out(path);
-                for (const std::string &k : lastSequence)
-                    out << "GET " << k << '\n';
-                std::cout << "Saved " << lastSequence.size() << " requests to " << path << '\n';
-            }
-            else if (command == "REPLAY")
-            {
-                if (!requireCache())
-                    continue;
-                std::string type;
-                if (!(input >> type))
-                {
-                    std::cout << "Usage: REPLAY <REPEATED|SCAN|CHANGING> <count> [hotSetSize] | SAVED | FILE <file>\n";
-                    continue;
-                }
-                if (type == "FILE")
-                {
-                    std::string path;
-                    input >> path;
-                    replayFile(path);
-                }
-                else if (type == "SAVED")
-                {
-                    run(*cache, lastSequence);
-                    std::cout << "Replayed " << lastSequence.size() << " requests.\n";
-                }
-                else
-                {
-                    int count = 0, hot = 4;
-                    if (!(input >> count))
-                    {
-                        std::cout << "Usage: REPLAY <REPEATED|SCAN|CHANGING> <count> [hotSetSize]\n";
-                        continue;
-                    }
-                    input >> hot;
-                    lastSequence = makeWorkload(type, count, hot);
-                    run(*cache, lastSequence);
-                    std::cout << "Replayed " << lastSequence.size() << " requests.\n";
-                }
-            }
-            else if (command == "COMPARE")
-            {
-                if (!requireCache())
-                    continue;
-                std::string type;
-                if (!(input >> type))
-                {
-                    std::cout << "Usage: COMPARE <REPEATED|SCAN|CHANGING|SAVED> [count] [hotSetSize]\n";
-                    continue;
-                }
-                if (type == "SAVED")
-                {
-                    compare(lastSequence, *cache);
-                }
-                else
-                {
-                    int count = 0, hot = 4;
-                    if (!(input >> count))
-                    {
-                        std::cout << "Usage: COMPARE <REPEATED|SCAN|CHANGING|SAVED> [count] [hotSetSize]\n";
-                        continue;
-                    }
-                    input >> hot;
-                    lastSequence = makeWorkload(type, count, hot);
-                    compare(lastSequence, *cache);
-                }
+                cout << "OK: generated " << len << " operations (seed " << seed
+                     << "), saved to workload.txt\n";
             }
             else
-                std::cout << "Unknown command. Type HELP.\n";
+            {
+                cout << "OK: generated " << len
+                     << " operations (could not save file)\n";
+            }
+
+            continue;
         }
-        catch (const std::exception &ex)
+
+        if (cmd == "COMPARE")
         {
-            std::cout << "Error: " << ex.what() << '\n';
+            string type;
+
+            if (!(in >> type))
+            {
+                cout << "ERROR: usage: COMPARE HOT|SCAN|CHANGING <capacity> <requests> [hotSize]\n"
+                     << "       COMPARE SEED <capacity>\n";
+                continue;
+            }
+
+            type = upper(type);
+
+            if (type == "SEED")
+            {
+                string capText;
+                long long cap;
+
+                if (!(in >> capText) || !readInteger(capText, cap) ||
+                    cap <= 0 || cap > LIMIT || hasExtra(in))
+                {
+                    cout << "ERROR: usage: COMPARE SEED <capacity>\n";
+                    continue;
+                }
+
+                if (workload.empty())
+                {
+                    cout << "ERROR: no workload. Use SEED <length> or REPLAY <file> first\n";
+                    continue;
+                }
+
+                compareRequests(workload, static_cast<size_t>(cap));
+                continue;
+            }
+
+            string capText, nText, hotText;
+            long long cap, n, hotSize = 4;
+
+            if (!(in >> capText >> nText) ||
+                !readInteger(capText, cap) ||
+                !readInteger(nText, n) ||
+                cap <= 0 || n <= 0 || cap > LIMIT || n > LIMIT)
+            {
+                cout << "ERROR: usage: COMPARE HOT|SCAN|CHANGING <capacity> <requests> [hotSize]\n";
+                continue;
+            }
+
+            if (in >> hotText)
+            {
+                if (!readInteger(hotText, hotSize))
+                {
+                    cout << "ERROR: hotSize must be a positive integer\n";
+                    continue;
+                }
+            }
+
+            if (hasExtra(in))
+            {
+                cout << "ERROR: too many arguments\n";
+                continue;
+            }
+
+            if (hotSize <= 0 || hotSize > LIMIT)
+            {
+                cout << "ERROR: hotSize must be a positive integer not exceeding "
+                     << LIMIT << "\n";
+                continue;
+            }
+
+            vector<string> keys;
+
+            try
+            {
+                int count = static_cast<int>(n);
+                int hot = static_cast<int>(hotSize);
+
+                if (type == "HOT" || type == "REPEATED")
+                    keys = Workload::generateRepeatedHotSet(count, hot, currentSeed);
+                else if (type == "SCAN")
+                    keys = Workload::generateSequentialScan(count);
+                else if (type == "CHANGING")
+                    keys = Workload::generateChangingHotSet(
+                        count, hot, count / 2, 0, 100000, currentSeed);
+                else
+                {
+                    cout << "ERROR: unknown workload type '" << type << "'\n";
+                    continue;
+                }
+            }
+            catch (const exception &e)
+            {
+                cout << "ERROR: " << e.what() << "\n";
+                continue;
+            }
+
+            compareKeys(keys, static_cast<size_t>(cap));
+            continue;
+        }
+
+        if (cache == nullptr)
+        {
+            cout << "ERROR: no cache. Use CREATE <capacity> first\n";
+            continue;
+        }
+
+        if (cmd == "REPLAY")
+        {
+            string path;
+
+            if (in >> path)
+            {
+                if (hasExtra(in))
+                {
+                    cout << "ERROR: usage: REPLAY [file]\n";
+                    continue;
+                }
+
+                string err;
+
+                if (!loadOps(path, workload, err))
+                {
+                    cout << "ERROR: " << err << "\n";
+                    continue;
+                }
+            }
+
+            if (workload.empty())
+            {
+                cout << "ERROR: no workload. Use SEED <length> or REPLAY <file>\n";
+                continue;
+            }
+
+            CacheStats before = cache->stats();
+
+            runOps(*cache, workload);
+
+            const CacheStats &after = cache->stats();
+
+            cout << "OK: replayed " << workload.size() << " operations\n";
+            cout << "  Hits: " << after.hits - before.hits
+                 << "   Misses: " << after.misses - before.misses
+                 << "   Evictions: " << after.evictions - before.evictions << "\n";
+
+            continue;
+        }
+
+        if (cmd == "PUT")
+        {
+            string k, v;
+
+            if (!(in >> k >> v) || hasExtra(in))
+            {
+                cout << "ERROR: usage: PUT <key> <value>\n";
+                continue;
+            }
+
+            size_t before = cache->stats().evictions;
+
+            cache->put(k, v);
+
+            if (cache->stats().evictions > before)
+                cout << "OK  (evicted " << cache->lastEvictedKey() << ")\n";
+            else
+                cout << "OK\n";
+        }
+        else if (cmd == "GET")
+        {
+            string k, v;
+
+            if (!(in >> k) || hasExtra(in))
+            {
+                cout << "ERROR: usage: GET <key>\n";
+                continue;
+            }
+
+            if (cache->get(k, v))
+                cout << "HIT: " << v << "\n";
+            else
+                cout << "MISS: key not found\n";
+        }
+        else if (cmd == "REMOVE")
+        {
+            string k;
+
+            if (!(in >> k) || hasExtra(in))
+            {
+                cout << "ERROR: usage: REMOVE <key>\n";
+                continue;
+            }
+
+            if (cache->remove(k))
+                cout << "REMOVED\n";
+            else
+                cout << "NOT PRESENT (no change)\n";
+        }
+        else if (cmd == "DISPLAY")
+        {
+            if (hasExtra(in))
+                cout << "ERROR: DISPLAY takes no arguments\n";
+            else
+                printDisplay(*cache);
+        }
+        else if (cmd == "STATS")
+        {
+            if (hasExtra(in))
+                cout << "ERROR: STATS takes no arguments\n";
+            else
+                printStats(*cache, mode);
+        }
+        else if (cmd == "CLEAR")
+        {
+            if (hasExtra(in))
+            {
+                cout << "ERROR: CLEAR takes no arguments\n";
+                continue;
+            }
+
+            cache->clear();
+
+            cout << "OK: cache cleared\n";
+        }
+        else if (cmd == "MODE")
+        {
+            string m;
+
+            if (!(in >> m) || hasExtra(in))
+            {
+                cout << "ERROR: usage: MODE FIFO|LRU|ADAPTIVE\n";
+                continue;
+            }
+
+            m = upper(m);
+
+            if (m != "FIFO" && m != "LRU" && m != "ADAPTIVE")
+            {
+                cout << "ERROR: usage: MODE FIFO|LRU|ADAPTIVE\n";
+                continue;
+            }
+
+            if (m != mode)
+            {
+                cache = switchMode(cache, m);
+                mode = m;
+            }
+
+            cout << "OK: mode " << m << "\n";
+        }
+        else
+        {
+            cout << "ERROR: unknown command '" << cmd << "'\n";
         }
     }
+
+    delete cache;
+
     return 0;
 }

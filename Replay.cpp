@@ -8,6 +8,9 @@ std::vector<Request> generateOps(int length, unsigned int seed)
 {
     std::vector<Request> ops;
 
+    if (length <= 0)
+        return ops;
+
     std::srand(seed);
 
     for (int i = 0; i < length; i++)
@@ -40,30 +43,43 @@ std::vector<Request> generateOps(int length, unsigned int seed)
 
 bool saveOps(const std::vector<Request> &ops, const std::string &path)
 {
+    for (const Request &req : ops)
+    {
+        if (req.key.empty())
+            return false;
+
+        if (req.type != "GET" &&
+            req.type != "PUT" &&
+            req.type != "REMOVE")
+            return false;
+
+        if (req.type == "PUT" && req.value.empty())
+            return false;
+    }
+
     std::ofstream out(path);
 
     if (!out)
-    {
         return false;
-    }
 
-    for (std::size_t i = 0; i < ops.size(); i++)
+    for (const Request &req : ops)
     {
-        out << ops[i].type << " " << ops[i].key;
+        out << req.type << " " << req.key;
 
-        if (ops[i].type == "PUT")
-        {
-            out << " " << ops[i].value;
-        }
+        if (req.type == "PUT")
+            out << " " << req.value;
 
         out << "\n";
     }
 
-    return true;
+    return static_cast<bool>(out);
 }
 
-bool loadOps(const std::string &path, std::vector<Request> &ops, std::string &error)
+bool loadOps(const std::string &path, std::vector<Request> &ops,
+             std::string &error)
 {
+    error.clear();
+
     std::ifstream in(path);
 
     if (!in)
@@ -78,17 +94,15 @@ bool loadOps(const std::string &path, std::vector<Request> &ops, std::string &er
 
     while (std::getline(in, line))
     {
-        lineNo++;
+        ++lineNo;
 
         std::istringstream ls(line);
         Request req;
 
         if (!(ls >> req.type))
-        {
             continue;
-        }
 
-        for (std::size_t i = 0; i < req.type.size(); i++)
+        for (std::size_t i = 0; i < req.type.size(); ++i)
         {
             req.type[i] = static_cast<char>(
                 std::toupper(static_cast<unsigned char>(req.type[i])));
@@ -98,26 +112,32 @@ bool loadOps(const std::string &path, std::vector<Request> &ops, std::string &er
 
         if (req.type == "GET" || req.type == "REMOVE")
         {
-            if (ls >> req.key)
-            {
-                ok = true;
-            }
+            ok = static_cast<bool>(ls >> req.key);
         }
         else if (req.type == "PUT")
         {
-            if (ls >> req.key >> req.value)
-            {
-                ok = true;
-            }
+            ok = static_cast<bool>(ls >> req.key >> req.value);
         }
 
-        if (!ok)
+        std::string extra;
+
+        if (ok && (ls >> extra))
+            ok = false;
+
+        if (!ok || req.key.empty() ||
+            (req.type == "PUT" && req.value.empty()))
         {
             error = "invalid command at line " + std::to_string(lineNo);
             return false;
         }
 
         result.push_back(req);
+    }
+
+    if (in.bad())
+    {
+        error = "error while reading file '" + path + "'";
+        return false;
     }
 
     ops = result;
@@ -128,19 +148,19 @@ void runOps(Cache &cache, const std::vector<Request> &ops)
 {
     std::string out;
 
-    for (std::size_t i = 0; i < ops.size(); i++)
+    for (const Request &req : ops)
     {
-        if (ops[i].type == "GET")
+        if (req.type == "GET")
         {
-            cache.get(ops[i].key, out);
+            cache.get(req.key, out);
         }
-        else if (ops[i].type == "PUT")
+        else if (req.type == "PUT")
         {
-            cache.put(ops[i].key, ops[i].value);
+            cache.put(req.key, req.value);
         }
-        else
+        else if (req.type == "REMOVE")
         {
-            cache.remove(ops[i].key);
+            cache.remove(req.key);
         }
     }
 }

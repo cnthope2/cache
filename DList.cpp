@@ -1,26 +1,18 @@
 #include "DList.h"
 
 Node::Node()
+    : prev(nullptr), next(nullptr)
 {
-    prev = nullptr;
-    next = nullptr;
 }
 
 Node::Node(const std::string &k, const std::string &v)
+    : key(k), value(v), prev(nullptr), next(nullptr)
 {
-    key = k;
-    value = v;
-    prev = nullptr;
-    next = nullptr;
 }
 
 DList::DList()
+    : head(new Node()), tail(new Node()), count(0)
 {
-    count = 0;
-
-    head = new Node();
-    tail = new Node();
-
     head->next = tail;
     tail->prev = head;
 }
@@ -35,16 +27,25 @@ DList::~DList()
 
 void DList::pushFront(Node *n)
 {
+    if (n == nullptr || n->prev != nullptr || n->next != nullptr)
+        return;
+
     insertAfter(head, n);
 }
 
 void DList::pushBack(Node *n)
 {
+    if (n == nullptr || n->prev != nullptr || n->next != nullptr)
+        return;
+
     insertAfter(tail->prev, n);
 }
 
 void DList::unlink(Node *n)
 {
+    if (n == nullptr || n->prev == nullptr || n->next == nullptr)
+        return;
+
     n->prev->next = n->next;
     n->next->prev = n->prev;
 
@@ -56,6 +57,12 @@ void DList::unlink(Node *n)
 
 void DList::moveToFront(Node *n)
 {
+    if (n == nullptr || n->prev == nullptr || n->next == nullptr)
+        return;
+
+    if (head->next == n)
+        return;
+
     unlink(n);
     pushFront(n);
 }
@@ -87,6 +94,10 @@ void DList::clear()
     while (cur != tail)
     {
         Node *nxt = cur->next;
+
+        cur->prev = nullptr;
+        cur->next = nullptr;
+
         delete cur;
         cur = nxt;
     }
@@ -108,6 +119,9 @@ Node *DList::end() const
 
 void DList::insertAfter(Node *pos, Node *n)
 {
+    if (pos == nullptr || n == nullptr || pos->next == nullptr)
+        return;
+
     n->prev = pos;
     n->next = pos->next;
 

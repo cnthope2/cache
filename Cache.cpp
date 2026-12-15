@@ -20,5 +20,4 @@ void Cache::setStats(const CacheStats &s)
 const std::string &Cache::lastEvictedKey() const
 {
     return lastEvicted;
-
 }

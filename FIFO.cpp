@@ -2,12 +2,10 @@
 
 FIFOCache::FIFOCache(std::size_t cap)
 {
-    cap_ = cap;
-
     if (cap == 0)
-    {
         throw std::invalid_argument("capacity must be positive");
-    }
+
+    cap_ = cap;
 }
 
 bool FIFOCache::get(const std::string &key, std::string &out)
@@ -28,6 +26,8 @@ bool FIFOCache::get(const std::string &key, std::string &out)
 
 void FIFOCache::put(const std::string &key, const std::string &value)
 {
+    lastEvicted.clear();
+
     Node *n = index_.find(key);
 
     if (n != nullptr)
@@ -37,9 +37,7 @@ void FIFOCache::put(const std::string &key, const std::string &value)
     }
 
     if (order_.size() >= cap_)
-    {
         evictOldest();
-    }
 
     Node *nn = new Node(key, value);
 
@@ -52,9 +50,7 @@ bool FIFOCache::remove(const std::string &key)
     Node *n = index_.find(key);
 
     if (n == nullptr)
-    {
         return false;
-    }
 
     index_.erase(key);
     order_.unlink(n);
@@ -67,6 +63,7 @@ void FIFOCache::clear()
 {
     index_.clear();
     order_.clear();
+    lastEvicted.clear();
 }
 
 std::vector<std::pair<std::string, std::string>> FIFOCache::display() const
@@ -74,9 +71,7 @@ std::vector<std::pair<std::string, std::string>> FIFOCache::display() const
     std::vector<std::pair<std::string, std::string>> v;
 
     for (Node *n = order_.begin(); n != order_.end(); n = n->next)
-    {
         v.push_back(std::make_pair(n->key, n->value));
-    }
 
     return v;
 }
@@ -101,9 +96,7 @@ void FIFOCache::evictOldest()
     Node *victim = order_.front();
 
     if (victim == nullptr)
-    {
         return;
-    }
 
     lastEvicted = victim->key;
 
