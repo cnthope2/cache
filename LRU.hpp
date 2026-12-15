@@ -5,7 +5,7 @@
 #include <string>
 #include <algorithm>
 #include "Cache.hpp"
-#include "Dlist.hpp"
+#include "DList.hpp"
 #include "HashTable.hpp"
 using namespace std;
 

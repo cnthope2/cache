@@ -92,3 +92,27 @@ std::vector<std::string> Workload::generateChangingHotSet(
     }
     return result;
 }
+
+std::vector<std::string> Workload::generateScanWithHotSet(
+    int hotSetSize, int hotRounds, int scanLength, int scanStartKey)
+{
+    if (hotSetSize <= 0)
+        throw std::invalid_argument("hot set size must be positive");
+    if (hotRounds < 0)
+        throw std::invalid_argument("hot rounds cannot be negative");
+    validateCount(scanLength);
+    validateRange(scanStartKey, scanLength);
+    if (scanStartKey < hotSetSize)
+        throw std::invalid_argument("scan keys must not overlap the hot set");
+
+    std::vector<std::string> result;
+    for (int r = 0; r < hotRounds; ++r)
+        for (int k = 0; k < hotSetSize; ++k)
+            result.push_back(keyOf(k));
+    for (int i = 0; i < scanLength; ++i)
+        result.push_back(keyOf(scanStartKey + i));
+    for (int r = 0; r < hotRounds; ++r)
+        for (int k = 0; k < hotSetSize; ++k)
+            result.push_back(keyOf(k));
+    return result;
+}

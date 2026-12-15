@@ -1,25 +1,26 @@
 #include "Adaptive.h"
-#include "FIFO.hpp"
-#include "LRU.hpp"
 #include "Workload.h"
 #include <cstdlib>
+#include <fstream>
+#include <iomanip>
 #include <iostream>
 #include <memory>
+#include <random>
 #include <sstream>
 #include <string>
 #include <vector>
 
 namespace
 {
-    std::unique_ptr<Cache> cache;
-    std::size_t cacheCapacity = 0;
+    std::unique_ptr<AdaptiveCache> cache;
     unsigned int randomSeed = 1;
+    std::vector<std::string> lastSequence; // last generated workload (GET keys)
 
     void printHelp()
     {
         std::cout
             << "Commands:\n"
-            << "  CREATE <capacity> <FIFO|LRU|ADAPTIVE>\n"
+            << "  CREATE <capacity> [W E]        new empty cache (default W=100, E=25, mode FIFO)\n"
             << "  PUT <key> <value>\n"
             << "  GET <key>\n"
             << "  REMOVE <key>\n"
@@ -27,9 +28,12 @@ namespace
             << "  STATS\n"
             << "  MODE <FIFO|LRU|ADAPTIVE>\n"
             << "  CLEAR\n"
-            << "  SEED <number>\n"
-            << "  REPLAY <REPEATED|SCAN|CHANGING> <requestCount> [hotSetSize]\n"
-            << "  COMPARE <REPEATED|SCAN|CHANGING> <requestCount> [hotSetSize]\n"
+            << "  SEED <seed> [length] [keyCount]  set seed; with length, generate a random sequence\n"
+            << "  SAVE <file>                      save the last generated sequence\n"
+            << "  REPLAY <REPEATED|SCAN|CHANGING> <count> [hotSetSize]\n"
+            << "  REPLAY SAVED                     replay the last generated sequence\n"
+            << "  REPLAY FILE <file>               lines: GET k | PUT k v | REMOVE k\n"
+            << "  COMPARE <REPEATED|SCAN|CHANGING|SAVED> [count] [hotSetSize]\n"
             << "  HELP\n"
             << "  EXIT\n";
     }
@@ -42,70 +46,124 @@ namespace
         return false;
     }
 
-    std::vector<std::string> makeWorkload(const std::string &type, int count, int hotSetSize)
+    std::vector<std::string> makeWorkload(const std::string &type, int count, int hot)
     {
+        if (count <= 0)
+            throw std::invalid_argument("request count must be positive");
         if (type == "REPEATED")
-            return Workload::generateRepeatedHotSet(count, hotSetSize, randomSeed);
+            return Workload::generateRepeatedHotSet(count, hot, randomSeed);
         if (type == "SCAN")
-            return Workload::generateSequentialScan(count);
+            return Workload::generateScanWithHotSet(hot, 10, count);
         if (type == "CHANGING")
-            return Workload::generateChangingHotSet(
-                count, hotSetSize, count / 2, 0, 10000, randomSeed);
+        {
+            std::vector<std::string> r =
+                Workload::generateChangingHotSet(count, hot, count / 2, 0, 10000, randomSeed);
+            for (int i = 0; i < hot; ++i) // final revisit of the second hot set
+                r.push_back(std::to_string(10000 + i));
+            return r;
+        }
         throw std::invalid_argument("unknown workload type");
     }
 
-    void replay(const std::vector<std::string> &requests)
+    // GET each key; on a miss load it with PUT (normal cache-aside usage).
+    void run(AdaptiveCache &c, const std::vector<std::string> &keys)
     {
-        if (!requireCache())
-            return;
-        for (const std::string &key : requests)
+        for (const std::string &key : keys)
         {
-            std::string value;
-            if (!cache->get(key, value))
-                cache->put(key, "value_" + key);
+            std::string v;
+            if (!c.get(key, v))
+                c.put(key, "value_" + key);
         }
     }
 
-    void printStats(const Cache &c)
+    void replayFile(const std::string &path)
+    {
+        std::ifstream in(path);
+        if (!in)
+            throw std::runtime_error("cannot open file " + path);
+        std::string line;
+        std::size_t n = 0;
+        while (std::getline(in, line))
+        {
+            std::istringstream ls(line);
+            std::string op, key, value;
+            ls >> op >> key;
+            if (op.empty())
+                continue;
+            if (op == "GET")
+            {
+                std::string v;
+                cache->get(key, v);
+            }
+            else if (op == "PUT")
+            {
+                ls >> value;
+                cache->put(key, value);
+            }
+            else if (op == "REMOVE")
+                cache->remove(key);
+            else
+                throw std::runtime_error("bad line: " + line);
+            ++n;
+        }
+        std::cout << "Replayed " << n << " operations from file.\n";
+    }
+
+    void printStats(const AdaptiveCache &c)
     {
         const CacheStats &s = c.stats();
         const std::size_t total = s.hits + s.misses;
-        const double rate = total ? 100.0 * s.hits / total : 0.0;
         std::cout << "Policy: " << c.policyName() << '\n'
-                  << "Size: " << c.size() << "/" << c.capacity() << '\n'
+                  << "Capacity: " << c.capacity() << "  Size: " << c.size() << '\n'
                   << "Hits: " << s.hits << '\n'
-                  << "Misses: " << s.misses << '\n'
-                  << "Evictions: " << s.evictions << '\n'
-                  << "Hit rate: " << rate << "%\n";
-
-        const AdaptiveCache *adaptive = dynamic_cast<const AdaptiveCache *>(&c);
-        if (adaptive)
+                  << "Misses: " << s.misses << '\n';
+        if (total == 0)
+            std::cout << "Hit rate: N/A\n";
+        else
+            std::cout << "Hit rate: " << std::fixed << std::setprecision(2)
+                      << 100.0 * s.hits / total << "%\n";
+        std::cout << "Evictions: " << s.evictions << '\n';
+        if (c.mode() == AdaptiveCache::Mode::Automatic)
         {
-            std::cout << "Evaluations: " << adaptive->evaluationCount() << '\n'
-                      << "Policy switches: " << adaptive->policySwitchCount() << '\n'
-                      << "FIFO window hit rate: " << adaptive->fifoWindowHitRate() << "%\n"
-                      << "LRU window hit rate: " << adaptive->lruWindowHitRate() << "%\n";
+            std::cout << "Window W=" << c.windowSize() << " E=" << c.evaluationInterval() << '\n'
+                      << "Evaluations: " << c.evaluationCount() << '\n'
+                      << "Policy switches: " << c.policySwitchCount() << '\n';
+            if (c.evaluationCount() > 0)
+                std::cout << "Last evaluation - FIFO shadow: " << c.fifoWindowHitRate()
+                          << "%, LRU shadow: " << c.lruWindowHitRate() << "%\n";
         }
     }
 
-    void compare(const std::vector<std::string> &requests, std::size_t cap)
+    void printRow(const std::string &name, const AdaptiveCache &c, bool adaptive)
     {
-        FIFOCache fifo(cap);
-        LRUCache lru(cap);
-        for (const std::string &key : requests)
-        {
-            std::string value;
-            if (!fifo.get(key, value))
-                fifo.put(key, "value_" + key);
-            if (!lru.get(key, value))
-                lru.put(key, "value_" + key);
-        }
-        std::cout << "FIFO: hits=" << fifo.stats().hits
-                  << ", misses=" << fifo.stats().misses
-                  << ", evictions=" << fifo.stats().evictions << '\n';
-        std::cout << "LRU : hits=" << lru.stats().hits
-                  << ", misses=" << lru.stats().misses
-                  << ", evictions=" << lru.stats().evictions << '\n';
+        const CacheStats &s = c.stats();
+        const std::size_t total = s.hits + s.misses;
+        std::cout << std::left << std::setw(10) << name << std::right
+                  << std::setw(8) << total << std::setw(8) << s.hits
+                  << std::setw(8) << s.misses << std::setw(10) << std::fixed
+                  << std::setprecision(2) << (total ? 100.0 * s.hits / total : 0.0) << "%"
+                  << std::setw(11) << s.evictions << std::setw(10)
+                  << (adaptive ? std::to_string(c.policySwitchCount()) : std::string("N/A"))
+                  << '\n';
+    }
+
+    void compare(const std::vector<std::string> &keys, const AdaptiveCache &cfg)
+    {
+        AdaptiveCache f(cfg.capacity(), cfg.windowSize(), cfg.evaluationInterval(), AdaptiveCache::Mode::FIFO);
+        AdaptiveCache l(cfg.capacity(), cfg.windowSize(), cfg.evaluationInterval(), AdaptiveCache::Mode::LRU);
+        AdaptiveCache a(cfg.capacity(), cfg.windowSize(), cfg.evaluationInterval(), AdaptiveCache::Mode::Automatic);
+        run(f, keys);
+        run(l, keys);
+        run(a, keys);
+        std::cout << "Capacity " << cfg.capacity() << ", W=" << cfg.windowSize()
+                  << ", E=" << cfg.evaluationInterval() << ", " << keys.size() << " requests\n"
+                  << std::left << std::setw(10) << "Policy" << std::right
+                  << std::setw(8) << "GETs" << std::setw(8) << "Hits" << std::setw(8) << "Misses"
+                  << std::setw(11) << "Hit rate" << std::setw(11) << "Evictions"
+                  << std::setw(10) << "Switches" << '\n';
+        printRow("FIFO", f, false);
+        printRow("LRU", l, false);
+        printRow("ADAPTIVE", a, true);
     }
 }
 
@@ -125,36 +183,39 @@ int main()
         try
         {
             if (command == "HELP")
-            {
                 printHelp();
-            }
             else if (command == "EXIT")
-            {
                 break;
-            }
             else if (command == "CREATE")
             {
-                std::size_t cap;
-                std::string policy;
-                if (!(input >> cap >> policy))
+                long long cap, w = 100, e = 25;
+                if (!(input >> cap))
                 {
-                    std::cout << "Usage: CREATE <capacity> <FIFO|LRU|ADAPTIVE>\n";
+                    std::cout << "Usage: CREATE <capacity> [W E]\n";
                     continue;
                 }
-                if (policy == "FIFO")
-                    cache.reset(new FIFOCache(cap));
-                else if (policy == "LRU")
-                    cache.reset(new LRUCache(cap));
-                else if (policy == "ADAPTIVE")
-                    cache.reset(new AdaptiveCache(cap));
-                else
+                if (cap <= 0)
                 {
-                    std::cout << "Unknown policy.\n";
+                    std::cout << "Error: capacity must be a positive integer.\n";
                     continue;
                 }
-                cacheCapacity = cap;
-                std::cout << "Created " << policy << " cache with capacity "
-                          << cacheCapacity << ".\n";
+                if (input >> w)
+                {
+                    if (!(input >> e))
+                    {
+                        std::cout << "Usage: CREATE <capacity> [W E]\n";
+                        continue;
+                    }
+                }
+                if (w <= 0 || e <= 0)
+                {
+                    std::cout << "Error: W and E must be positive.\n";
+                    continue;
+                }
+                cache.reset(new AdaptiveCache(static_cast<std::size_t>(cap),
+                                              static_cast<std::size_t>(w),
+                                              static_cast<std::size_t>(e)));
+                std::cout << "Created cache with capacity " << cap << " (mode FIFO).\n";
             }
             else if (command == "PUT")
             {
@@ -165,7 +226,11 @@ int main()
                     continue;
                 }
                 if (requireCache())
+                {
+                    const std::size_t ev = cache->stats().evictions;
                     cache->put(key, value);
+                    std::cout << (cache->stats().evictions > ev ? "OK (evicted)\n" : "OK\n");
+                }
             }
             else if (command == "GET")
             {
@@ -178,9 +243,9 @@ int main()
                 if (requireCache())
                 {
                     if (cache->get(key, value))
-                        std::cout << value << '\n';
+                        std::cout << "HIT: " << value << '\n';
                     else
-                        std::cout << "MISS\n";
+                        std::cout << "MISS: key not found\n";
                 }
             }
             else if (command == "REMOVE")
@@ -192,14 +257,18 @@ int main()
                     continue;
                 }
                 if (requireCache())
-                    std::cout << (cache->remove(key) ? "Removed\n" : "Not found\n");
+                    std::cout << (cache->remove(key) ? "Removed\n" : "NOT PRESENT (no change)\n");
             }
             else if (command == "DISPLAY")
             {
                 if (requireCache())
                 {
+                    std::cout << (cache->activePolicy() == AdaptiveCache::Mode::FIFO
+                                      ? "[FIFO] oldest -> newest (insertion order)\n"
+                                      : "[LRU] least recently used -> most recently used\n");
                     for (const auto &item : cache->display())
-                        std::cout << item.first << " -> " << item.second << '\n';
+                        std::cout << "  " << item.first << " = " << item.second << '\n';
+                    std::cout << "  size " << cache->size() << "/" << cache->capacity() << '\n';
                 }
             }
             else if (command == "STATS")
@@ -215,69 +284,139 @@ int main()
                     std::cout << "Usage: MODE <FIFO|LRU|ADAPTIVE>\n";
                     continue;
                 }
-                AdaptiveCache *adaptive = dynamic_cast<AdaptiveCache *>(cache.get());
-                if (!adaptive)
-                {
-                    std::cout << "MODE is available only for an ADAPTIVE cache.\n";
+                if (!requireCache())
                     continue;
-                }
                 if (mode == "FIFO")
-                    adaptive->setMode(AdaptiveCache::Mode::FIFO);
+                    cache->setMode(AdaptiveCache::Mode::FIFO);
                 else if (mode == "LRU")
-                    adaptive->setMode(AdaptiveCache::Mode::LRU);
+                    cache->setMode(AdaptiveCache::Mode::LRU);
                 else if (mode == "ADAPTIVE")
-                    adaptive->setMode(AdaptiveCache::Mode::Automatic);
+                    cache->setMode(AdaptiveCache::Mode::Automatic);
                 else
                 {
                     std::cout << "Unknown mode.\n";
                     continue;
                 }
-                std::cout << "Mode: " << adaptive->policyName() << '\n';
+                std::cout << "Mode: " << cache->policyName() << '\n';
             }
             else if (command == "CLEAR")
             {
                 if (requireCache())
+                {
                     cache->clear();
+                    std::cout << "Cache cleared.\n";
+                }
             }
             else if (command == "SEED")
             {
+                long long length = 0, keyCount = 8;
                 if (!(input >> randomSeed))
-                    std::cout << "Usage: SEED <number>\n";
-                else
-                    std::cout << "Seed set to " << randomSeed << '\n';
-            }
-            else if (command == "REPLAY" || command == "COMPARE")
-            {
-                std::string type;
-                int count, hotSetSize = 4;
-                if (!(input >> type >> count))
                 {
-                    std::cout << "Usage: " << command
-                              << " <REPEATED|SCAN|CHANGING> <requestCount> [hotSetSize]\n";
+                    std::cout << "Usage: SEED <seed> [length] [keyCount]\n";
                     continue;
                 }
-                input >> hotSetSize;
-                const auto requests = makeWorkload(type, count, hotSetSize);
-                if (command == "REPLAY")
+                std::cout << "Seed set to " << randomSeed << '\n';
+                if (input >> length)
                 {
-                    replay(requests);
-                    std::cout << "Replayed " << requests.size() << " requests.\n";
+                    input >> keyCount;
+                    if (length <= 0 || keyCount <= 0)
+                    {
+                        std::cout << "Error: length and keyCount must be positive.\n";
+                        continue;
+                    }
+                    std::mt19937 rng(randomSeed);
+                    std::uniform_int_distribution<long long> pick(0, keyCount - 1);
+                    lastSequence.clear();
+                    for (long long i = 0; i < length; ++i)
+                    {
+                        const long long k = pick(rng);
+                        lastSequence.push_back(keyCount <= 26 ? std::string(1, char('A' + k))
+                                                              : "K" + std::to_string(k));
+                    }
+                    std::cout << "Generated " << length << " random requests (saved; use REPLAY SAVED).\n";
+                }
+            }
+            else if (command == "SAVE")
+            {
+                std::string path;
+                if (!(input >> path) || lastSequence.empty())
+                {
+                    std::cout << "Usage: SAVE <file> (needs a generated sequence)\n";
+                    continue;
+                }
+                std::ofstream out(path);
+                for (const std::string &k : lastSequence)
+                    out << "GET " << k << '\n';
+                std::cout << "Saved " << lastSequence.size() << " requests to " << path << '\n';
+            }
+            else if (command == "REPLAY")
+            {
+                if (!requireCache())
+                    continue;
+                std::string type;
+                if (!(input >> type))
+                {
+                    std::cout << "Usage: REPLAY <REPEATED|SCAN|CHANGING> <count> [hotSetSize] | SAVED | FILE <file>\n";
+                    continue;
+                }
+                if (type == "FILE")
+                {
+                    std::string path;
+                    input >> path;
+                    replayFile(path);
+                }
+                else if (type == "SAVED")
+                {
+                    run(*cache, lastSequence);
+                    std::cout << "Replayed " << lastSequence.size() << " requests.\n";
                 }
                 else
                 {
-                    if (!requireCache())
+                    int count = 0, hot = 4;
+                    if (!(input >> count))
+                    {
+                        std::cout << "Usage: REPLAY <REPEATED|SCAN|CHANGING> <count> [hotSetSize]\n";
                         continue;
-                    compare(requests, cache->capacity());
+                    }
+                    input >> hot;
+                    lastSequence = makeWorkload(type, count, hot);
+                    run(*cache, lastSequence);
+                    std::cout << "Replayed " << lastSequence.size() << " requests.\n";
+                }
+            }
+            else if (command == "COMPARE")
+            {
+                if (!requireCache())
+                    continue;
+                std::string type;
+                if (!(input >> type))
+                {
+                    std::cout << "Usage: COMPARE <REPEATED|SCAN|CHANGING|SAVED> [count] [hotSetSize]\n";
+                    continue;
+                }
+                if (type == "SAVED")
+                {
+                    compare(lastSequence, *cache);
+                }
+                else
+                {
+                    int count = 0, hot = 4;
+                    if (!(input >> count))
+                    {
+                        std::cout << "Usage: COMPARE <REPEATED|SCAN|CHANGING|SAVED> [count] [hotSetSize]\n";
+                        continue;
+                    }
+                    input >> hot;
+                    lastSequence = makeWorkload(type, count, hot);
+                    compare(lastSequence, *cache);
                 }
             }
             else
-            {
                 std::cout << "Unknown command. Type HELP.\n";
-            }
         }
-        catch (const std::exception &e)
+        catch (const std::exception &ex)
         {
-            std::cout << "Error: " << e.what() << '\n';
+            std::cout << "Error: " << ex.what() << '\n';
         }
     }
     return 0;
