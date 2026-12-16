@@ -45,9 +45,8 @@ std::vector<std::string> Workload::generateRepeatedHotSet(
     for (int i = 2; i < hotSetSize; ++i)
         weighted.push_back(i);
 
-    std::uniform_int_distribution<std::size_t> pick(0, weighted.size() - 1);
     for (int i = 0; i < requestCount; ++i)
-        result.push_back(keyOf(weighted[pick(rng)]));
+        result.push_back(keyOf(weighted[rng() % weighted.size()]));
     return result;
 }
 
@@ -81,14 +80,13 @@ std::vector<std::string> Workload::generateChangingHotSet(
         throw std::invalid_argument("the two hot sets must not overlap");
 
     std::mt19937 rng(seed);
-    std::uniform_int_distribution<int> offset(0, hotSetSize - 1);
     std::vector<std::string> result;
     result.reserve(static_cast<std::size_t>(requestCount));
 
     for (int i = 0; i < requestCount; ++i)
     {
         const int start = i < phaseLength ? firstStartKey : secondStartKey;
-        result.push_back(keyOf(start + offset(rng)));
+        result.push_back(keyOf(start + static_cast<int>(rng() % static_cast<unsigned int>(hotSetSize))));
     }
     return result;
 }

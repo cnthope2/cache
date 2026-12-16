@@ -1,4 +1,3 @@
-
 #include <algorithm>
 #include <cctype>
 #include <iomanip>
@@ -19,6 +18,9 @@ using namespace std;
 
 static const long long LIMIT = 10000000;
 
+static size_t curW = 100;
+static size_t curE = 25;
+
 static string upper(string s)
 {
     transform(s.begin(), s.end(), s.begin(),
@@ -35,25 +37,63 @@ static bool readInteger(const string &s, long long &value)
     istringstream in(s);
 
     if (!(in >> value))
+    {
         return false;
+    }
 
     string extra;
+
     return !(in >> extra);
 }
 
 static bool hasExtra(istringstream &in)
 {
     string extra;
+
     return static_cast<bool>(in >> extra);
+}
+
+static vector<string> restOf(istringstream &in)
+{
+    vector<string> rest;
+    string t;
+
+    while (in >> t)
+    {
+        rest.push_back(t);
+    }
+
+    return rest;
+}
+
+static bool parseWE(const vector<string> &t, size_t pos, size_t &w, size_t &e)
+{
+    long long a, b;
+
+    if (pos + 1 >= t.size() || !readInteger(t[pos], a) ||
+        !readInteger(t[pos + 1], b) || a <= 0 || b <= 0 ||
+        a > LIMIT || b > LIMIT)
+    {
+        return false;
+    }
+
+    w = static_cast<size_t>(a);
+    e = static_cast<size_t>(b);
+
+    return true;
 }
 
 static Cache *makeCache(const string &mode, size_t cap)
 {
     if (mode == "LRU")
+    {
         return new LRUCache(cap);
+    }
 
     if (mode == "ADAPTIVE")
-        return new AdaptiveCache(cap, 100, 25, AdaptiveCache::Mode::Automatic);
+    {
+        return new AdaptiveCache(cap, curW, curE, AdaptiveCache::Mode::Automatic);
+    }
 
     return new FIFOCache(cap);
 }
@@ -77,7 +117,9 @@ static Cache *switchMode(Cache *old, const string &mode)
     auto items = old->display();
 
     for (const auto &p : items)
+    {
         nc->put(p.first, p.second);
+    }
 
     nc->setStats(old->stats());
 
@@ -92,18 +134,26 @@ static void printStats(const Cache &c, const string &mode)
     size_t total = s.hits + s.misses;
 
     if (mode == "ADAPTIVE")
+    {
         cout << "Mode: ADAPTIVE (active: " << activePolicy(c) << ")\n";
+    }
     else
+    {
         cout << "Mode: " << mode << "\n";
+    }
 
     cout << "Capacity: " << c.capacity() << "   Size: " << c.size() << "\n";
     cout << "Hits: " << s.hits << "   Misses: " << s.misses << "\n";
 
     if (total == 0)
+    {
         cout << "Hit rate: N/A\n";
+    }
     else
+    {
         cout << "Hit rate: " << fixed << setprecision(2)
              << (100.0 * s.hits / total) << "%\n";
+    }
 
     cout << "Evictions: " << s.evictions << "\n";
     cout << "Policy switches: " << policySwitches(c) << "\n";
@@ -113,9 +163,19 @@ static void printStats(const Cache &c, const string &mode)
     if (ad != nullptr)
     {
         cout << "Evaluations: " << ad->evaluationCount() << "\n";
-        cout << "Window hit rate: FIFO " << fixed << setprecision(2)
-             << ad->fifoWindowHitRate() << "%, LRU "
-             << ad->lruWindowHitRate() << "%\n";
+        cout << "Window (W=" << ad->windowSize() << ", E="
+             << ad->evaluationInterval() << ")\n";
+
+        if (ad->evaluationCount() == 0)
+        {
+            cout << "Window hit rate: N/A (no evaluation yet)\n";
+        }
+        else
+        {
+            cout << "Window hit rate: FIFO " << fixed << setprecision(2)
+                 << ad->fifoWindowHitRate() << "%, LRU "
+                 << ad->lruWindowHitRate() << "%\n";
+        }
     }
 }
 
@@ -124,12 +184,18 @@ static void printDisplay(const Cache &c)
     auto items = c.display();
 
     if (activePolicy(c) == "FIFO")
+    {
         cout << "[FIFO] oldest -> newest\n";
+    }
     else
+    {
         cout << "[LRU] least recently used -> most recently used\n";
+    }
 
     if (items.empty())
+    {
         cout << "  (empty)\n";
+    }
     else
     {
         cout << "  ";
@@ -137,7 +203,9 @@ static void printDisplay(const Cache &c)
         for (size_t i = 0; i < items.size(); ++i)
         {
             if (i > 0)
+            {
                 cout << ", ";
+            }
 
             cout << items[i].first << "=" << items[i].second;
         }
@@ -151,7 +219,7 @@ static void printDisplay(const Cache &c)
 static void printHelp()
 {
     cout << "Commands:\n"
-         << "  CREATE <capacity> [FIFO|LRU|ADAPTIVE]\n"
+         << "  CREATE <capacity> [FIFO|LRU|ADAPTIVE] [W E]\n"
          << "  PUT <key> <value>\n"
          << "  GET <key>\n"
          << "  REMOVE <key>\n"
@@ -161,8 +229,9 @@ static void printHelp()
          << "  CLEAR\n"
          << "  SEED <length> [seed]\n"
          << "  REPLAY [file]\n"
-         << "  COMPARE HOT|SCAN|CHANGING <capacity> <requests> [hotSize]\n"
-         << "  COMPARE SEED <capacity>\n"
+         << "  COMPARE HOT|SCAN|PURESCAN|CHANGING <capacity> <requests> [hotSize] [W E]\n"
+         << "  COMPARE SEED <capacity> [W E]\n"
+         << "  (W = adaptive window size, E = evaluation interval; default 100 25)\n"
          << "  HELP\n"
          << "  EXIT\n";
 }
@@ -183,22 +252,30 @@ int main()
         cout << "cache> ";
 
         if (!getline(cin, line))
+        {
             break;
+        }
 
         istringstream in(line);
         string cmd;
 
         if (!(in >> cmd))
+        {
             continue;
+        }
 
         cmd = upper(cmd);
 
         if (cmd == "EXIT")
         {
             if (hasExtra(in))
+            {
                 cout << "ERROR: EXIT takes no arguments\n";
+            }
             else
+            {
                 break;
+            }
 
             continue;
         }
@@ -206,9 +283,13 @@ int main()
         if (cmd == "HELP")
         {
             if (hasExtra(in))
+            {
                 cout << "ERROR: HELP takes no arguments\n";
+            }
             else
+            {
                 printHelp();
+            }
 
             continue;
         }
@@ -228,6 +309,8 @@ int main()
 
             string m = mode;
             string extra;
+            size_t newW = curW;
+            size_t newE = curE;
 
             if (in >> extra)
             {
@@ -235,16 +318,25 @@ int main()
 
                 if (m != "FIFO" && m != "LRU" && m != "ADAPTIVE")
                 {
-                    cout << "ERROR: usage: CREATE <capacity> [FIFO|LRU|ADAPTIVE]\n";
+                    cout << "ERROR: usage: CREATE <capacity> [FIFO|LRU|ADAPTIVE] [W E]\n";
                     continue;
                 }
 
-                if (hasExtra(in))
+                vector<string> rest = restOf(in);
+
+                if (!rest.empty())
                 {
-                    cout << "ERROR: too many arguments\n";
-                    continue;
+                    if (rest.size() != 2 || !parseWE(rest, 0, newW, newE))
+                    {
+                        cout << "ERROR: W and E must be two positive integers not exceeding "
+                             << LIMIT << "\n";
+                        continue;
+                    }
                 }
             }
+
+            curW = newW;
+            curE = newE;
 
             Cache *next = makeCache(m, static_cast<size_t>(cap));
 
@@ -253,7 +345,14 @@ int main()
             mode = m;
 
             cout << "OK: cache created (capacity " << cap
-                 << ", mode " << mode << ")\n";
+                 << ", mode " << mode;
+
+            if (mode == "ADAPTIVE")
+            {
+                cout << ", W=" << curW << ", E=" << curE;
+            }
+
+            cout << ")\n";
 
             continue;
         }
@@ -312,8 +411,8 @@ int main()
 
             if (!(in >> type))
             {
-                cout << "ERROR: usage: COMPARE HOT|SCAN|CHANGING <capacity> <requests> [hotSize]\n"
-                     << "       COMPARE SEED <capacity>\n";
+                cout << "ERROR: usage: COMPARE HOT|SCAN|CHANGING <capacity> <requests> [hotSize] [W E]\n"
+                     << "       COMPARE SEED <capacity> [W E]\n";
                 continue;
             }
 
@@ -324,10 +423,21 @@ int main()
                 string capText;
                 long long cap;
 
+                size_t w = curW;
+                size_t e = curE;
+
                 if (!(in >> capText) || !readInteger(capText, cap) ||
-                    cap <= 0 || cap > LIMIT || hasExtra(in))
+                    cap <= 0 || cap > LIMIT)
                 {
-                    cout << "ERROR: usage: COMPARE SEED <capacity>\n";
+                    cout << "ERROR: usage: COMPARE SEED <capacity> [W E]\n";
+                    continue;
+                }
+
+                vector<string> rest = restOf(in);
+
+                if (!rest.empty() && (rest.size() != 2 || !parseWE(rest, 0, w, e)))
+                {
+                    cout << "ERROR: usage: COMPARE SEED <capacity> [W E]\n";
                     continue;
                 }
 
@@ -337,35 +447,47 @@ int main()
                     continue;
                 }
 
-                compareRequests(workload, static_cast<size_t>(cap));
+                compareRequests(workload, static_cast<size_t>(cap), w, e);
+
                 continue;
             }
 
-            string capText, nText, hotText;
+            string capText, nText;
             long long cap, n, hotSize = 4;
+            size_t w = curW;
+            size_t e = curE;
 
             if (!(in >> capText >> nText) ||
                 !readInteger(capText, cap) ||
                 !readInteger(nText, n) ||
                 cap <= 0 || n <= 0 || cap > LIMIT || n > LIMIT)
             {
-                cout << "ERROR: usage: COMPARE HOT|SCAN|CHANGING <capacity> <requests> [hotSize]\n";
+                cout << "ERROR: usage: COMPARE HOT|SCAN|CHANGING <capacity> <requests> [hotSize] [W E]\n";
                 continue;
             }
 
-            if (in >> hotText)
+            vector<string> rest = restOf(in);
+
+            if (rest.size() != 0 && rest.size() != 1 && rest.size() != 3)
             {
-                if (!readInteger(hotText, hotSize))
+                cout << "ERROR: usage: COMPARE HOT|SCAN|CHANGING <capacity> <requests> [hotSize] [W E]\n";
+                continue;
+            }
+
+            if (!rest.empty())
+            {
+                if (!readInteger(rest[0], hotSize))
                 {
                     cout << "ERROR: hotSize must be a positive integer\n";
                     continue;
                 }
-            }
 
-            if (hasExtra(in))
-            {
-                cout << "ERROR: too many arguments\n";
-                continue;
+                if (rest.size() == 3 && !parseWE(rest, 1, w, e))
+                {
+                    cout << "ERROR: W and E must be two positive integers not exceeding "
+                         << LIMIT << "\n";
+                    continue;
+                }
             }
 
             if (hotSize <= 0 || hotSize > LIMIT)
@@ -383,12 +505,22 @@ int main()
                 int hot = static_cast<int>(hotSize);
 
                 if (type == "HOT" || type == "REPEATED")
+                {
                     keys = Workload::generateRepeatedHotSet(count, hot, currentSeed);
+                }
                 else if (type == "SCAN")
+                {
+                    keys = Workload::generateScanWithHotSet(hot, 10, count, hot + 1000);
+                }
+                else if (type == "PURESCAN")
+                {
                     keys = Workload::generateSequentialScan(count);
+                }
                 else if (type == "CHANGING")
+                {
                     keys = Workload::generateChangingHotSet(
                         count, hot, count / 2, 0, 100000, currentSeed);
+                }
                 else
                 {
                     cout << "ERROR: unknown workload type '" << type << "'\n";
@@ -401,7 +533,8 @@ int main()
                 continue;
             }
 
-            compareKeys(keys, static_cast<size_t>(cap));
+            compareKeys(keys, static_cast<size_t>(cap), w, e);
+
             continue;
         }
 
@@ -467,9 +600,13 @@ int main()
             cache->put(k, v);
 
             if (cache->stats().evictions > before)
+            {
                 cout << "OK  (evicted " << cache->lastEvictedKey() << ")\n";
+            }
             else
+            {
                 cout << "OK\n";
+            }
         }
         else if (cmd == "GET")
         {
@@ -482,9 +619,13 @@ int main()
             }
 
             if (cache->get(k, v))
+            {
                 cout << "HIT: " << v << "\n";
+            }
             else
+            {
                 cout << "MISS: key not found\n";
+            }
         }
         else if (cmd == "REMOVE")
         {
@@ -497,23 +638,35 @@ int main()
             }
 
             if (cache->remove(k))
+            {
                 cout << "REMOVED\n";
+            }
             else
+            {
                 cout << "NOT PRESENT (no change)\n";
+            }
         }
         else if (cmd == "DISPLAY")
         {
             if (hasExtra(in))
+            {
                 cout << "ERROR: DISPLAY takes no arguments\n";
+            }
             else
+            {
                 printDisplay(*cache);
+            }
         }
         else if (cmd == "STATS")
         {
             if (hasExtra(in))
+            {
                 cout << "ERROR: STATS takes no arguments\n";
+            }
             else
+            {
                 printStats(*cache, mode);
+            }
         }
         else if (cmd == "CLEAR")
         {

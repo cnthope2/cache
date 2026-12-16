@@ -1,6 +1,6 @@
 #include "Replay.h"
 #include <cctype>
-#include <cstdlib>
+#include <random>
 #include <fstream>
 #include <sstream>
 
@@ -11,15 +11,15 @@ std::vector<Request> generateOps(int length, unsigned int seed)
     if (length <= 0)
         return ops;
 
-    std::srand(seed);
+    std::mt19937 rng(seed);
 
     for (int i = 0; i < length; i++)
     {
         Request req;
 
-        req.key = std::string(1, static_cast<char>('A' + std::rand() % 8));
+        req.key = std::string(1, static_cast<char>('A' + rng() % 8));
 
-        int r = std::rand() % 100;
+        int r = static_cast<int>(rng() % 100);
 
         if (r < 60)
         {

@@ -604,11 +604,72 @@ void testCompareRequestsOutput()
     CHECK(text.find("FIFO") != std::string::npos);
     CHECK(text.find("LRU") != std::string::npos);
     CHECK(text.find("ADAPTIVE") != std::string::npos);
-    CHECK(text.find("Reqs") != std::string::npos);
+    CHECK(text.find("GETs") != std::string::npos);
+}
+
+void testGenerateOpsPortableRng()
+{
+    // Same seed -> same sequence; different seed -> (almost surely) different.
+    const auto a = generateOps(50, 1);
+    const auto b = generateOps(50, 1);
+    const auto c = generateOps(50, 2);
+    bool same = true, diff = false;
+    for (std::size_t i = 0; i < a.size(); ++i)
+    {
+        same = same && a[i].key == b[i].key && a[i].type == b[i].type;
+        diff = diff || a[i].key != c[i].key || a[i].type != c[i].type;
+    }
+    CHECK(same);
+    CHECK(diff);
+    // Workload generators must be reproducible per seed too.
+    CHECK(Workload::generateChangingHotSet(40, 3, 20, 0, 10, 5) ==
+          Workload::generateChangingHotSet(40, 3, 20, 0, 10, 5));
+}
+
+void testAdaptiveCustomWindowAndInterval()
+{
+    // W=10, E=5: first evaluation after 10 GETs, then every 5 GETs.
+    AdaptiveCache c(2, 10, 5, AdaptiveCache::Mode::Automatic);
+    std::string v;
+    for (int i = 0; i < 9; ++i)
+        c.get("k" + std::to_string(i % 3), v);
+    CHECK(c.evaluationCount() == 0);
+    c.get("k0", v);
+    CHECK(c.evaluationCount() == 1);
+    for (int i = 0; i < 4; ++i)
+        c.get("k1", v);
+    CHECK(c.evaluationCount() == 1);
+    c.get("k1", v);
+    CHECK(c.evaluationCount() == 2);
+    CHECK(c.windowSize() == 10 && c.evaluationInterval() == 5);
+
+    // Different W/E give a different number of evaluations on the same input.
+    AdaptiveCache d(2, 20, 10, AdaptiveCache::Mode::Automatic);
+    for (int i = 0; i < 40; ++i)
+        d.get("k" + std::to_string(i % 3), v);
+    AdaptiveCache e(2, 10, 5, AdaptiveCache::Mode::Automatic);
+    for (int i = 0; i < 40; ++i)
+        e.get("k" + std::to_string(i % 3), v);
+    CHECK(d.evaluationCount() == 3);   // at 20, 30, 40
+    CHECK(e.evaluationCount() == 7);   // at 10, 15, ..., 40
+}
+
+void testCompareWithCustomParams()
+{
+    std::ostringstream output;
+    std::streambuf *old = std::cout.rdbuf(output.rdbuf());
+    compareKeys(Workload::generateScanWithHotSet(3, 5, 20, 1000), 4, 10, 5);
+    std::cout.rdbuf(old);
+    const std::string text = output.str();
+    CHECK(text.find("ADAPTIVE") != std::string::npos);
+    CHECK(text.find("GETs") != std::string::npos);
 }
 
 int main()
 {
+    testGenerateOpsPortableRng();
+    testAdaptiveCustomWindowAndInterval();
+    testCompareWithCustomParams();
     testDList();
     testHashTable();
     testFifoInsertGet();

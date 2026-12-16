@@ -26,7 +26,8 @@ static void printHeader()
               << std::setw(8) << "Misses"
               << std::setw(11) << "HitRate"
               << std::setw(11) << "Evictions"
-              << std::setw(10) << "Switches" << "\n";
+              << std::setw(10) << "Switches"
+              << std::setw(8) << "Evals" << "\n";
 }
 
 static void printRow(const std::string &label, const Cache &c)
@@ -46,11 +47,11 @@ static void printRow(const std::string &label, const Cache &c)
 
     if (ad != nullptr)
     {
-        std::cout << std::setw(10) << ad->policySwitchCount();
+        std::cout << std::setw(10) << ad->policySwitchCount() << std::setw(8) << ad->evaluationCount();
     }
     else
     {
-        std::cout << std::setw(10) << "-";
+        std::cout << std::setw(10) << "-" << std::setw(8) << "-";
     }
 
     std::cout << "\n";
@@ -64,11 +65,11 @@ static void printAll(const Cache &fifo, const Cache &lru, const Cache &adaptive)
     printRow("ADAPTIVE", adaptive);
 }
 
-void compareKeys(const std::vector<std::string> &keys, std::size_t capacity)
+void compareKeys(const std::vector<std::string> &keys, std::size_t capacity, std::size_t window, std::size_t interval)
 {
     FIFOCache fifo(capacity);
     LRUCache lru(capacity);
-    AdaptiveCache adaptive(capacity, 100, 25, AdaptiveCache::Mode::Automatic);
+    AdaptiveCache adaptive(capacity, window, interval, AdaptiveCache::Mode::Automatic);
 
     runKeys(fifo, keys);
     runKeys(lru, keys);
@@ -77,11 +78,11 @@ void compareKeys(const std::vector<std::string> &keys, std::size_t capacity)
     printAll(fifo, lru, adaptive);
 }
 
-void compareRequests(const std::vector<Request> &reqs, std::size_t capacity)
+void compareRequests(const std::vector<Request> &reqs, std::size_t capacity, std::size_t window, std::size_t interval)
 {
     FIFOCache fifo(capacity);
     LRUCache lru(capacity);
-    AdaptiveCache adaptive(capacity, 100, 25, AdaptiveCache::Mode::Automatic);
+    AdaptiveCache adaptive(capacity, window, interval, AdaptiveCache::Mode::Automatic);
 
     runOps(fifo, reqs);
     runOps(lru, reqs);
