@@ -21,7 +21,7 @@ void runKeys(Cache &cache, const std::vector<std::string> &keys)
 static void printHeader()
 {
     std::cout << std::left << std::setw(10) << "Policy"
-              << std::right << std::setw(8) << "Reqs"
+              << std::right << std::setw(8) << "GETs"
               << std::setw(8) << "Hits"
               << std::setw(8) << "Misses"
               << std::setw(11) << "HitRate"
